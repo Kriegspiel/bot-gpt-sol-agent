@@ -1,5 +1,11 @@
 # Release notes
 
+## 1.3.0
+
+- Add Dutch / Can-I to the agent’s lobby profile, live play and completed-game reviews.
+- Treat the first pawn-capture notice as an automatic yes. On later turns the agent may ask once when the referee offers Can-I? and may choose any move after either answer.
+- Record the color named in the automatic notice and the “with Can-I” pawn-capture announcement in the decision journal.
+
 ## 1.2.0
 
 - Index approved strategy lessons with OpenAI embeddings and backfill existing notes.

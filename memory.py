@@ -95,7 +95,7 @@ _ANSWER_FIELDS = (
     "checks", "game_over", "turn", "has_any", "next_turn_pawn_tries",
     "next_turn_has_pawn_capture", "next_turn_pawn_try_squares",
     "captured_piece_announcement", "dropped_piece_announcement",
-    "en_passant_announced", "promotion_announced",
+    "en_passant_announced", "promotion_announced", "can_i_notice", "with_can_i",
 )
 _ENTRY_FIELDS = ("kind", "actor", "prompt", "message", "messages", "question_type")
 _DECISION_FIELDS = ("source", "rationale", "reason", "elapsed_ms", "budget_seconds", "reasoning_effort")

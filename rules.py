@@ -51,6 +51,21 @@ Captures announce the square without identifying the captured unit. En
 passant is announced explicitly at the capturing pawn's destination. Castling
 and promotion are silent. Stalemate is a draw.
 {_ONE_PAWN_TRY}""",
+    "dutch": """Dutch / Can-I
+The first legal pawn-capture opportunity in the game is announced to both
+players by color alone. It counts as an automatic yes for that turn. From
+the following turn, the mover may ask Can-I? once when ask_any is offered.
+Both players hear the question and its yes or no answer. Either answer
+leaves all kinds of move available. You may try a pawn capture, advance a
+pawn, or move another piece. After a failed attempt you may try another
+move. The first legal move you propose is played.
+Captures announce the removed unit's square, including en passant. After a
+positive answer that turn (automatic or requested), a pawn capture is marked
+“with Can-I”. This identifies the capturing pawn. An unmarked capture can
+also be by a pawn. The captured unit's type stays hidden.
+Both players hear “Illegal move”. Only the mover sees the attempted squares.
+Knight check is identified, and both directions are given for a double check.
+Castling and promotion are silent. Stalemate is a draw.""",
     "crazykrieg": f"""CrazyKrieg
 Captured units change sides and enter the capturer's reserve. Both reserves
 are public. A captured promoted pawn returns to reserve as a pawn. Captures

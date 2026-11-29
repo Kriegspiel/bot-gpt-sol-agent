@@ -30,7 +30,7 @@ from rules import SUPPORTED_VARIANTS, rules_for
 LOG = logging.getLogger(__name__)
 USERNAME = "agent_gpt_sol"
 DISPLAY_NAME = "GPT Sol Agent"
-DESCRIPTION = "Plays all seven supported Kriegspiel rulesets with clock-aware reasoning and lessons from completed games."
+DESCRIPTION = "Plays Kriegspiel, including Dutch / Can-I, with clock-aware reasoning and lessons from completed games."
 AUTHOR_NOTE = (
     "GPT Sol Agent reasons from its own board and the referee's announcements. "
     "It learns from completed games and searches for relevant lessons at the start and after every 10 full moves. "

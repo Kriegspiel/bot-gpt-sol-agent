@@ -12,7 +12,7 @@ from test_player import GAME, FakeAPI, FakeProvider, state
 
 
 PLAYABLE_VARIANTS = {
-    "berkeley", "berkeley_any", "cincinnati", "wild16", "rand", "english", "crazykrieg",
+    "berkeley", "berkeley_any", "cincinnati", "wild16", "rand", "english", "dutch", "crazykrieg",
 }
 
 
@@ -27,7 +27,7 @@ class VariantTests(unittest.TestCase):
         for index, variant in enumerate(SUPPORTED_VARIANTS, start=1):
             with self.subTest(variant=variant):
                 game = {**GAME, "game_id": f"{index:024x}", "rule_variant": variant}
-                live = state(ask=variant in {"berkeley_any", "english", "crazykrieg"})
+                live = state(ask=variant in {"berkeley_any", "english", "dutch", "crazykrieg"})
                 live["reserve_summary"] = {"white": {}, "black": {}}
                 api = FakeAPI([live, live], [{"move_done": True}])
                 provider = FakeProvider({"attempts": ["e2e4"], "hypotheses": [], "rationale": "Opening."})
@@ -42,6 +42,65 @@ class VariantTests(unittest.TestCase):
                 self.memory.mark_completed(game["game_id"])
                 journal = next(item for item in self.memory.pending_games() if item["game_id"] == game["game_id"])
                 self.assertEqual(journal["variant"], variant)
+
+    def test_dutch_plays_through_first_notice_and_records_its_public_evidence(self):
+        for index, (move, answer_field, value) in enumerate((
+            ("d2d4", "can_i_notice", "black"),
+            ("e4d5", "with_can_i", True),
+        )):
+            with self.subTest(move=move):
+                game = {**GAME, "game_id": f"{index:024x}", "rule_variant": "dutch"}
+                live = state(actions=(move,), ask=False)
+                if move == "e4d5":
+                    live["your_fen"] = "8/8/8/8/4P3/8/8/4K3 w - - 0 1"
+                    live["referee_turns"][0]["white"].append({
+                        "actor": "self", "kind": "status", "message": "White can capture with a pawn",
+                    })
+                api = FakeAPI([live], [{"move_done": True, answer_field: value, "full_fen": "private"}])
+                provider = FakeProvider({"attempts": ["ask_any", move], "hypotheses": [], "rationale": ""})
+                player = Player(game, api, self.memory, provider, now=lambda: 100.0)
+                player.play(project(live, "white", "dutch"), 100, threading.Event())
+                context = provider.requests[0]["context"]
+                self.assertEqual(context["available_attempts"], [move])
+                if move == "e4d5":
+                    self.assertEqual(context["referee_turns"][0]["white"][0]["message"], "White can capture with a pawn")
+                self.assertEqual([call for call in api.calls if call[0] == "POST"], [
+                    ("POST", f"/game/{game['game_id']}/move", {"uci": move}),
+                ])
+                receipt, = [entry["answer"] for entry in self.memory.review_context(game["game_id"]) if "answer" in entry]
+                self.assertEqual(receipt[answer_field], value)
+                self.assertNotIn("full_fen", receipt)
+
+    def test_dutch_can_i_is_optional_and_either_answer_permits_a_knight_move(self):
+        for index, (answer, wording) in enumerate(((True, "Yes"), (False, "No"))):
+            with self.subTest(answer=wording):
+                game = {**GAME, "game_id": f"{index:024x}", "rule_variant": "dutch"}
+                moves = ("e4d5", "e4e5", "g1f3")
+                live = state(remaining=1000, actions=moves)
+                live["your_fen"] = "8/8/8/8/4P3/8/8/4K1N1 w - - 0 1"
+                message = f"Can-I? — {wording}"
+                after = {**live, "possible_actions": ["move"], "ply_count": live["ply_count"] + 1,
+                         "referee_turns": [{"turn": 2, "black": [], "white": [
+                             {"kind": "ask_any", "actor": "self", "message": message},
+                         ]}]}
+                provider = FakeProvider(
+                    {"attempts": ["ask_any"], "hypotheses": [], "rationale": ""},
+                    {"attempts": ["ask_any", "g1f3"], "hypotheses": [], "rationale": ""},
+                )
+                api = FakeAPI([live, after, after], [
+                    {"move_done": False, "announcement": "HAS_ANY" if answer else "NO_ANY", "has_any": answer},
+                    {"move_done": True},
+                ])
+                Player(game, api, self.memory, provider, now=lambda: 100.0).play(
+                    project(live, "white", "dutch"), 100, threading.Event(),
+                )
+                first, second = (request["context"] for request in provider.requests)
+                self.assertCountEqual(first["available_attempts"], [*moves, "ask_any"])
+                self.assertCountEqual(second["available_attempts"], moves)
+                self.assertEqual(second["referee_turns"][-1]["white"][0]["message"], message)
+                self.assertEqual([call[1:] for call in api.calls if call[0] == "POST"], [
+                    (f"/game/{game['game_id']}/ask-any", {}), (f"/game/{game['game_id']}/move", {"uci": "g1f3"}),
+                ])
 
     def test_crazykrieg_projects_public_pockets_and_hides_opponent_drop_square(self):
         live = state(actions=("P@e3", "n@d4", "K@e3", "e2e4"))
