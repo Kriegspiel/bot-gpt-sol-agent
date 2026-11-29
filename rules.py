@@ -55,10 +55,11 @@ and promotion are silent. Stalemate is a draw.
 The first legal pawn-capture opportunity in the game is announced to both
 players by color alone. It counts as an automatic yes for that turn. From
 the following turn, the mover may ask Can-I? once when ask_any is offered.
-Both players hear the question and its yes or no answer. Either answer
-leaves all kinds of move available. You may try a pawn capture, advance a
-pawn, or move another piece. After a failed attempt you may try another
-move. The first legal move you propose is played.
+Both players hear the question and its yes or no answer. Before the first
+notice and after a no for the rest of that turn, pawn capture attempts are
+unavailable. After a yes you may try any move. On later turns you may also
+try a pawn capture without asking. Choose from the current available attempts.
+The first legal move you propose is played.
 Captures announce the removed unit's square, including en passant. After a
 positive answer that turn (automatic or requested), a pawn capture is marked
 “with Can-I”. This identifies the capturing pawn. An unmarked capture can
