@@ -14,8 +14,9 @@ available questions. The installed engine decides which attempts succeed.
   and treats stalemate as a loss for the side to move.
 - [English](https://kriegspiel.org/rules/english) allows one pawn attempt
   after a positive Any? and explicitly announces en passant.
-- Dutch gives both players an automatic first pawn-capture notice. On later
-  turns the agent may ask Can-I? when the referee offers it. Either answer
-  leaves the choice of move open. [Dutch / Can-I rules](https://kriegspiel.org/rules/dutch)
+- Dutch gives both players an automatic first pawn-capture notice. Pawn
+  captures can first be tried on that turn. On later turns asking is optional.
+  Yes allows any move. No removes pawn captures for the rest of that turn.
+  [Dutch / Can-I rules](https://kriegspiel.org/rules/dutch)
 - [CrazyKrieg](https://kriegspiel.org/rules/crazykrieg) adds public reserves
   and piece drops to the hidden-board game.

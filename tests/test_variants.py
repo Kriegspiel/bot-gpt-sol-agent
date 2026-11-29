@@ -79,13 +79,14 @@ class VariantTests(unittest.TestCase):
                 live = state(remaining=1000, actions=moves)
                 live["your_fen"] = "8/8/8/8/4P3/8/8/4K1N1 w - - 0 1"
                 message = f"Can-I? — {wording}"
-                after = {**live, "possible_actions": ["move"], "ply_count": live["ply_count"] + 1,
+                after_moves = moves if answer else ("e4e5", "g1f3")
+                after = {**live, "possible_actions": ["move"], "allowed_moves": list(after_moves), "ply_count": live["ply_count"] + 1,
                          "referee_turns": [{"turn": 2, "black": [], "white": [
                              {"kind": "ask_any", "actor": "self", "message": message},
                          ]}]}
                 provider = FakeProvider(
                     {"attempts": ["ask_any"], "hypotheses": [], "rationale": ""},
-                    {"attempts": ["ask_any", "g1f3"], "hypotheses": [], "rationale": ""},
+                    {"attempts": ["ask_any", "g1f3"] if answer else ["e4d5", "g1f3"], "hypotheses": [], "rationale": ""},
                 )
                 api = FakeAPI([live, after, after], [
                     {"move_done": False, "announcement": "HAS_ANY" if answer else "NO_ANY", "has_any": answer},
@@ -96,7 +97,7 @@ class VariantTests(unittest.TestCase):
                 )
                 first, second = (request["context"] for request in provider.requests)
                 self.assertCountEqual(first["available_attempts"], [*moves, "ask_any"])
-                self.assertCountEqual(second["available_attempts"], moves)
+                self.assertCountEqual(second["available_attempts"], after_moves)
                 self.assertEqual(second["referee_turns"][-1]["white"][0]["message"], message)
                 self.assertEqual([call[1:] for call in api.calls if call[0] == "POST"], [
                     (f"/game/{game['game_id']}/ask-any", {}), (f"/game/{game['game_id']}/move", {"uci": "g1f3"}),

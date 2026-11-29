@@ -1,5 +1,9 @@
 # Release notes
 
+## 1.3.1
+
+- Update Dutch play and review guidance for the first automatic notice and a negative Can-I answer. The agent chooses from the referee's current move list in both cases.
+
 ## 1.3.0
 
 - Add Dutch / Can-I to the agent’s lobby profile, live play and completed-game reviews.
