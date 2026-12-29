@@ -401,6 +401,7 @@ class Worker:
 
     def run(self) -> None:
         self.api.post("/bots/profile", {
+            "follow_human_spectators": True,
             "description": DESCRIPTION,
             "supported_rule_variants": list(SUPPORTED_VARIANTS),
             "author_note": f"OpenAI {self.provider.model}. {AUTHOR_NOTE}",

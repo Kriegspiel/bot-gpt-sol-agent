@@ -1,5 +1,9 @@
 # Release notes
 
+## 1.3.2 — Spectator consent
+
+The bot opts in to the human opponent’s spectator setting and individual approvals for each game. Spectating starts off.
+
 ## 1.3.1
 
 - Update Dutch play and review guidance for the first automatic notice and a negative Can-I answer. The agent chooses from the referee's current move list in both cases.
