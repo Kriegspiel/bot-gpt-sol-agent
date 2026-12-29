@@ -163,4 +163,5 @@ class VariantTests(unittest.TestCase):
         api.post.assert_called_once()
         path, payload = api.post.call_args.args
         self.assertEqual(path, "/bots/profile")
+        self.assertIs(payload["follow_human_spectators"], True)
         self.assertCountEqual(payload["supported_rule_variants"], PLAYABLE_VARIANTS)
