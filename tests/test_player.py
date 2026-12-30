@@ -353,6 +353,32 @@ class PlayerTests(unittest.TestCase):
         budget = TurnBudget.start(project(live, "white"), 98, 100)
         self.assertEqual((budget.model_until, budget.act_until), (126, 130))
 
+    def test_spectator_consent_per_active_game_with_independent_retry(self):
+        api = Mock()
+        active = {**GAME, "state": "active"}
+        second = {**active, "game_id": "654321", "game_code": "DEF567",
+                  "white": {"username": "another", "role": "bot"}, "black": GAME["white"]}
+        games = [active, second, {**active, "game_id": "waiting", "state": "waiting"},
+                 {**active, "game_id": "unrelated", "white": {"username": "someone_else"}},
+                 {**active, "game_id": "invalid/id"}]
+        api.get.return_value = {"games": games}
+        api.post.side_effect = [requests.Timeout(), {"effective": "off"}, {"effective": "public"}]
+        worker = Worker(api, self.memory, Mock(), None)
+        with patch("bot.threading.Thread") as thread:
+            worker.discover()
+            self.assertEqual(thread.return_value.start.call_count, 2)
+            self.assertEqual(worker.spectators_synced, {second["game_id"]})
+            worker.discover()
+            worker.discover()
+            self.assertEqual(thread.return_value.start.call_count, 2)
+            api.get.return_value = {"games": []}
+            worker.discover()
+        self.assertEqual(api.post.call_args_list, [
+            call(f"/game/{game['game_id']}/spectators", {"mode": "public"}, timeout=2)
+            for game in (active, second, active)
+        ])
+        self.assertFalse(worker.spectators_synced)
+
     def test_worker_activates_prior_lessons_before_discovering_games(self):
         provider = Mock(model="gpt-6.2-sol")
         provider.availability.return_value = (True, "ready")
