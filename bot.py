@@ -307,6 +307,7 @@ class Worker:
         self.provider = provider
         self.reports = reports
         self.runners: dict[str, threading.Thread] = {}
+        self.spectators_synced: set[str] = set()
         self.stop = threading.Event()
 
     def fetch_review(self, game_id: str) -> dict | None:
@@ -389,15 +390,30 @@ class Worker:
     def discover(self) -> None:
         games = self.api.get("/game/mine/active?limit=100")["games"]
         self.runners = {key: thread for key, thread in self.runners.items() if thread.is_alive()}
+        active_ids = set()
         for game in games:
             if game.get("state") != "active" or game.get("rule_variant") not in SUPPORTED_VARIANTS or not player_color(game):
                 continue
-            if game["game_id"] in self.runners or not GAME_ID.fullmatch(game["game_id"]):
+            if not GAME_ID.fullmatch(game["game_id"]):
+                continue
+            active_ids.add(game["game_id"])
+            if game["game_id"] in self.runners:
                 continue
             player = Player(game, self.api, self.memory, self.provider)
             thread = threading.Thread(target=player.run, args=(self.stop,), name=game["game_code"], daemon=True)
             self.runners[game["game_id"]] = thread
             thread.start()
+
+        # The discovery thread handles consent after starting every player.
+        # Never put spectator controls or share links into model context.
+        self.spectators_synced.intersection_update(active_ids)
+        for game_id in sorted(active_ids - self.spectators_synced):
+            try:
+                self.api.post(f"/game/{game_id}/spectators", {"mode": "public"}, timeout=2)
+            except (ValueError, requests.RequestException):
+                LOG.warning("will retry spectator preference game=%s", game_id)
+            else:
+                self.spectators_synced.add(game_id)
 
     def run(self) -> None:
         self.api.post("/bots/profile", {

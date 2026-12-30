@@ -1,5 +1,11 @@
 # Release notes
 
+## 1.3.3 — Public spectator preference
+
+Agent Sol selects Public for its seat on every active game, including games
+found after a restart. A human opponent retains control over who can watch.
+The discovery loop retries a failed request while the player keeps moving.
+
 ## 1.3.2 — Spectator consent
 
 The bot opts in to the human opponent’s spectator setting and individual approvals for each game. Spectating starts off.
