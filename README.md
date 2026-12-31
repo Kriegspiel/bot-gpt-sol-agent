@@ -29,6 +29,20 @@ model and local fallback use this same list. The referee still decides which
 attempts succeed. If no attempt matches the geometry, the runner falls back
 to the remaining available actions.
 
+When public material leaves the opponent with only a king, the runner tracks
+possible king squares from its own board, checks, captures and confirmed
+refusals. Each quiet reply moves those possibilities one king step. After a
+restart the runner rebuilds a conservative set from the current player view.
+The model receives the count and, for up to ten possibilities, the squares.
+Regular lesson searches include a cue about avoiding stalemate.
+
+The runner tests available moves locally against each possible king using
+`chess`. It excludes moves that can stalemate when safer alternatives cover
+every possible king location. A unique move that mates in every case is
+played without a move request to the model. With less than half a second
+left to act, the runner skips this search. RAND and CrazyKrieg retain their
+usual planning because RAND awards stalemate and CrazyKrieg allows drops.
+
 Live decisions budget from the remaining clock and a historical 75th-percentile
 checkmate horizon based on public board material, the opponent's role, and the
 drop variant. The agent protects a clock reserve and can spend more of a large

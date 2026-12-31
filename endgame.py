@@ -1,0 +1,136 @@
+"""Plan against a publicly bare king using only the mover's projection."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import chess
+
+from play import SQUARE, bare_king_ending, full_move_number, last_opponent_move
+
+
+@dataclass(frozen=True)
+class KingPlan:
+    move_number: int
+    squares: frozenset[int]
+    attempts: list[str]
+    single_mate: bool
+
+    def hint(self) -> dict:
+        hint = {"possible_count": len(self.squares)}
+        if len(self.squares) <= 10:
+            hint["possible_squares"] = [chess.square_name(sq) for sq in sorted(self.squares)]
+        return hint
+
+
+def _matches_check(board: chess.Board, square: int, message: str) -> bool:
+    attackers = board.attackers_mask(board.turn, square)
+    if attackers & board.kings:
+        return False  # An accepted move cannot have put the kings adjacent.
+    if "Double check" in message:
+        return attackers.bit_count() > 1
+    if "Check " not in message and "Knight check" not in message:
+        return not attackers
+    if attackers.bit_count() != 1:
+        return False
+    if attackers & board.knights:
+        return "Check by knight" in message or "Knight check" in message
+    if attackers & chess.BB_RANKS[chess.square_rank(square)]:
+        return "Check on rank" in message
+    if attackers & chess.BB_FILES[chess.square_file(square)]:
+        return "Check on file" in message
+    file, rank = chess.square_file(square), chess.square_rank(square)
+    attacker = chess.lsb(attackers)
+    rising = chess.square_file(attacker) - file == chess.square_rank(attacker) - rank
+    is_long = rising == ((file < 4) == (rank < 4))
+    return ("Check on long diagonal" if is_long else "Check on short diagonal") in message
+
+
+def _locations(state: dict, board: chess.Board, previous: KingPlan | None) -> set[int]:
+    # The opponent's last move must have ended off our pieces and attacks.
+    empty = chess.SquareSet(~board.occupied)
+    safe = {sq for sq in empty if not board.is_attacked_by(board.turn, sq)}
+    ply = state["move_number"]
+    if previous and previous.move_number == ply:
+        return safe.intersection(previous.squares) or safe
+    opponent = last_opponent_move(state)
+    if "capture" in opponent.lower() and (match := SQUARE.search(opponent)):
+        # With no other enemy piece left, only the king could have captured.
+        return safe.intersection({chess.parse_square(match.group().lower())}) or safe
+
+    # After a quiet king reply our layout still matches the instant of our
+    # last check announcement. Advance each consistent origin by one square.
+    last = next((
+        entry["message"] for turn in reversed(state["referee_turns"][-2:])
+        if turn["turn"] == full_move_number(state) - 1
+        for entry in reversed(turn[state["your_color"]])
+        if entry.get("actor") == "self" and entry.get("kind") in {"move", "capture"}
+    ), None)
+    if not opponent or not last:
+        return safe
+    if previous and previous.move_number == ply - 2:
+        empty &= previous.squares
+    replies = 0
+    for origin in empty:
+        if _matches_check(board, origin, last):
+            replies |= chess.BB_KING_ATTACKS[origin]
+    return safe.intersection(chess.scan_forward(replies)) or safe
+
+
+def king_plan(
+    state: dict, attempts: list[str], refused: set[str], previous: KingPlan | None,
+) -> KingPlan | None:
+    """Screen every remaining move against each feasible king location."""
+    if not bare_king_ending(state):
+        return None
+    board = chess.Board(state["your_fen"])
+    if not board.kings or board.occupied_co[not board.turn]:
+        return None
+    # FEN metadata is stripped at projection. Only API-listed castling
+    # attempts are considered, even when a home rook remains on the board.
+    board.castling_rights = board.rooks & chess.BB_BACKRANKS
+    positions = {}
+    for square in _locations(state, board, previous):
+        position = board.copy(stack=False)
+        position.set_piece_at(square, chess.Piece(chess.KING, not board.turn))
+        if not any(position.is_legal(chess.Move.from_uci(action)) for action in refused):
+            positions[square] = position
+    if not positions:
+        return None
+
+    scores = {}
+    safe_coverage = set()
+    for action in attempts:
+        if action == "ask_any":
+            continue  # There is no enemy unit a pawn can legally capture.
+        move = chess.Move.from_uci(action)
+        legal = set()
+        mates = draws = losses = mobility = 0
+        for square, position in positions.items():
+            if not position.is_legal(move):
+                continue
+            legal.add(square)
+            position.push(move)
+            replies = list(position.legal_moves)
+            if not replies:
+                if position.is_check():
+                    mates += 1
+                else:
+                    draws += 1
+            mobility += len(replies)
+            losses += any(position.piece_type_at(reply.to_square) in (chess.QUEEN, chess.ROOK) for reply in replies)
+            position.pop()
+        if legal:
+            if not draws:
+                safe_coverage.update(legal)
+            scores[action] = (-draws, mates, -losses, len(legal), -mobility)
+    if not scores:
+        return None
+
+    # A refusal is harmless. A legal stalemate is irreversible. Remove
+    # risky moves only if safer moves cover every remaining possibility.
+    ranked = sorted(scores, key=scores.get, reverse=True)
+    if safe_coverage == positions.keys():
+        ranked = [action for action in ranked if scores[action][0] == 0]
+    forced = [action for action in ranked if scores[action][1] == len(positions)]
+    return KingPlan(state["move_number"], frozenset(positions), forced or ranked, len(forced) == 1)

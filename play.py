@@ -129,6 +129,15 @@ def full_move_number(state: dict) -> int:
     return (state["move_number"] + 1) // 2
 
 
+def bare_king_ending(state: dict) -> bool:
+    """RAND awards stalemate and CrazyKrieg can return pieces from reserve."""
+    opponent = "black" if state["your_color"] == "white" else "white"
+    return (
+        state["rule_variant"] not in {"rand", "crazykrieg"}
+        and state["material_summary"][opponent].get("pieces_remaining") == 1
+    )
+
+
 def lesson_query(state: dict) -> str:
     """Describe tactical cues from the live player projection for semantic search."""
     side = state["your_color"]
@@ -148,6 +157,8 @@ def lesson_query(state: dict) -> str:
     cues = [f"Kriegspiel {phase}. Own material: {pieces}."]
     if isinstance(opponent_pieces, int):
         cues.append(f"Opponent publicly has {opponent_pieces} pieces remaining.")
+    if bare_king_ending(state):
+        cues.append("Convert against a lone king. Avoid stalemate and protect the mating pieces.")
     if "ask_any" in state["possible_actions"]:
         cues.append("Can ask the referee whether a pawn capture is available.")
     if state.get("reserve_summary"):
