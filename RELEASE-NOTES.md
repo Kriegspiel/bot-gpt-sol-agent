@@ -1,5 +1,14 @@
 # Release notes
 
+## 1.10.0 — Plan a follow-up after giving check
+
+- After a quiet response to a non-capturing check, offer up to three
+  candidate mates based on one-step king escapes. Include potential
+  stalemate squares and warn that hidden defenders can change the result.
+- Prioritize supported candidates without a projected stalemate in local
+  fallback. Preserve the full move list, model choice, existing clock and
+  request limits. Clear the hints on a refusal or uncertain submission.
+
 ## 1.9.0 — Check captures before entering a lone king ending
 
 - When in check against a king and one other piece, test possible captures

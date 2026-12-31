@@ -1,4 +1,4 @@
-"""Plan conversions to and against a lone king from the mover's projection."""
+"""Plan endgame captures and mating attempts from the mover's projection."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from dataclasses import dataclass
 
 import chess
 
-from play import SQUARE, bare_king_ending, full_move_number, last_opponent_move
+from play import MOVE_ATTEMPT, SQUARE, bare_king_ending, full_move_number, last_opponent_move
 
 
 @dataclass(frozen=True)
@@ -121,6 +121,97 @@ def last_checker_capture(state: dict, attempts: list[str]) -> str | None:
     return None
 
 
+def _last_own_move(state: dict) -> dict:
+    return next((
+        entry for turn in reversed(state["referee_turns"][-2:])
+        if turn["turn"] == full_move_number(state) - 1
+        for entry in reversed(turn[state["your_color"]])
+        if entry.get("actor") == "self" and entry.get("kind") in {"move", "capture"}
+    ), {})
+
+
+def mating_followups(state: dict, attempts: list[str]) -> dict:
+    """Conditional mates if the king stepped away and other enemy pieces stay out of play."""
+    opponent = "black" if state["your_color"] == "white" else "white"
+    if (
+        state["rule_variant"] in {"rand", "crazykrieg"}
+        or state["material_summary"][opponent].get("pieces_remaining") not in (2, 3)
+        or last_opponent_move(state) != "Opponent move — Move complete"
+    ):
+        return {}
+    last = _last_own_move(state)
+    if (
+        last.get("kind") != "move" or "check" not in last.get("message", "").lower()
+        or not MOVE_ATTEMPT.fullmatch(last.get("move_uci", ""))
+    ):
+        return {}
+    board = chess.Board(state["your_fen"])
+    if not board.kings or not (board.queens or board.rooks) or board.occupied_co[not board.turn]:
+        return {}
+
+    # Rewind our checking move. With clear lines, the opposing king could
+    # not already have been in check. Skip castling, which moves two pieces.
+    move = chess.Move.from_uci(last["move_uci"])
+    before = board.copy(stack=False)
+    piece = before.remove_piece_at(move.to_square)
+    if not piece or before.piece_at(move.from_square) or (
+        piece.piece_type == chess.KING and chess.square_distance(move.from_square, move.to_square) > 1
+    ):
+        return {}
+    before.set_piece_at(move.from_square, chess.Piece(chess.PAWN, board.turn) if move.promotion else piece)
+    replies = 0
+    for origin in chess.SquareSet(~(before.occupied | board.occupied)):
+        if not before.is_attacked_by(board.turn, origin) and _matches_check(board, origin, last["message"]):
+            replies |= chess.BB_KING_ATTACKS[origin]
+    positions = {}
+    for square in chess.scan_forward(replies & ~board.occupied):
+        if not board.is_attacked_by(board.turn, square):
+            position = board.copy(stack=False)
+            position.set_piece_at(square, chess.Piece(chess.KING, not board.turn))
+            positions[square] = position
+
+    hints = []
+    for action in attempts:
+        if action == "ask_any":
+            continue
+        move = chess.Move.from_uci(action)
+        mates, draws = [], []
+        checks = 0
+        for square, position in positions.items():
+            if not position.is_legal(move):
+                continue
+            position.push(move)
+            check = position.is_check()
+            checks += check
+            if not any(position.legal_moves):
+                (mates if check else draws).append(chess.square_name(square))
+            exposed = any(
+                position.piece_type_at(reply.to_square) in (chess.ROOK, chess.QUEEN)
+                for reply in position.generate_legal_captures()
+            )
+            position.pop()
+            if exposed:
+                break
+        else:
+            if mates:
+                # Support on the visible board can still be blocked by a hidden piece.
+                board.push(move)
+                covered = board.is_attacked_by(not board.turn, move.to_square)
+                board.pop()
+                hints.append({
+                    "attempt": action, "mates_on": mates, "stalemates_on": draws,
+                    "supported": covered, "checks": checks,
+                })
+    hints.sort(key=lambda h: (-len(h["mates_on"]), len(h["stalemates_on"]), not h["supported"], -h["checks"]))
+    if not hints:
+        return {}
+    return {
+        "assumption": "If the king moved and other enemy pieces do not interfere. Hidden defenses can change the result.",
+        "king_destinations_tested": len(positions),
+        "moves": hints[:3],
+    }
+
+
 def _locations(state: dict, board: chess.Board, previous: KingPlan | None) -> set[int]:
     # The opponent's last move must have ended off our pieces and attacks.
     empty = chess.SquareSet(~board.occupied)
@@ -135,12 +226,7 @@ def _locations(state: dict, board: chess.Board, previous: KingPlan | None) -> se
 
     # After a quiet king reply our layout still matches the instant of our
     # last check announcement. Advance each consistent origin by one square.
-    last = next((
-        entry["message"] for turn in reversed(state["referee_turns"][-2:])
-        if turn["turn"] == full_move_number(state) - 1
-        for entry in reversed(turn[state["your_color"]])
-        if entry.get("actor") == "self" and entry.get("kind") in {"move", "capture"}
-    ), None)
+    last = _last_own_move(state).get("message")
     if not opponent or not last:
         return safe
     if previous and previous.move_number == ply - 2:
