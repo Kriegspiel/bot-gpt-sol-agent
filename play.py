@@ -144,14 +144,48 @@ def bare_king_ending(state: dict) -> bool:
     )
 
 
+def _piece_count(state: dict) -> int | None:
+    opponent = "black" if state["your_color"] == "white" else "white"
+    remaining = state["material_summary"][opponent].get("pieces_remaining")
+    if type(remaining) is not int or remaining < 1:
+        return None
+    return remaining + sum(square in "pnbrqk" for square in state["your_fen"].split()[0].lower())
+
+
+def lesson_checkpoint(state: dict, interval: int) -> int:
+    """Find the last regular search or a later crossing into the endgame."""
+    completed = full_move_number(state) - 1
+    regular = completed - completed % interval
+    # Drops make the public piece count non-monotonic.
+    if completed == regular or state["rule_variant"] == "crazykrieg":
+        return regular
+    count = _piece_count(state)
+    if count is None or count > ENDGAME_PIECES:
+        return regular
+
+    # Undo captures since the search so a restart or a missed poll finds the
+    # same checkpoint. Black sees White's move before that full move is over.
+    recent = state["referee_turns"][-(completed - regular + 1):]
+    for row in reversed(recent):
+        if type(row["turn"]) is not int:
+            return regular
+        for side in ("black", "white"):
+            observed = row["turn"] - int(side == "white" and state["your_color"] == "black")
+            if regular < observed <= completed and any(item.get("kind") == "capture" for item in row[side]):
+                count += 1
+                if count > ENDGAME_PIECES:
+                    return observed
+    return regular
+
+
 def lesson_query(state: dict) -> str:
     """Describe tactical cues from the live player projection for semantic search."""
     side = state["your_color"]
     opponent = "black" if side == "white" else "white"
     own_board = state["your_fen"].split()[0].lower()
-    own_pieces = sum(own_board.count(piece) for piece in "pnbrqk")
     opponent_pieces = state["material_summary"][opponent].get("pieces_remaining")
-    if isinstance(opponent_pieces, int) and own_pieces + opponent_pieces <= ENDGAME_PIECES:
+    total = _piece_count(state)
+    if total is not None and total <= ENDGAME_PIECES:
         phase = "endgame"
     else:
         phase = "opening" if full_move_number(state) <= 10 else "middlegame"
