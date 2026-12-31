@@ -1,5 +1,15 @@
 # Release notes
 
+## 1.11.0 — Protect major pieces against a lone king
+
+- When all tracked king locations fit in one 3×3 area, screen moves that
+  leave any rook or queen open to capture. Apply the screen only if one
+  alternative avoids both stalemate and an immediate major piece loss
+  at every tracked location.
+- Keep promotions and moves that can mate. Recheck the shortlist for
+  model choices, planned backups and local fallback after a refusal.
+  The existing turn deadlines and request limits remain unchanged.
+
 ## 1.10.0 — Plan a follow-up after giving check
 
 - After a quiet response to a non-capturing check, offer up to three

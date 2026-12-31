@@ -259,8 +259,16 @@ def king_plan(
     if not positions:
         return None
 
+    # Keep room to maneuver under diffuse uncertainty. Only veto material
+    # losses if all tracked locations fit in one king's 3-by-3 neighborhood.
+    centers = chess.BB_ALL
+    for square in positions:
+        centers &= chess.BB_KING_ATTACKS[square] | chess.BB_SQUARES[square]
+
     scores = {}
     safe_coverage = set()
+    protected_alternative = False
+    exposed = set()
     for action in attempts:
         if action == "ask_any":
             continue  # There is no enemy unit a pawn can legally capture.
@@ -284,6 +292,10 @@ def king_plan(
         if legal:
             if not draws:
                 safe_coverage.update(legal)
+                if not losses and legal == positions.keys():
+                    protected_alternative = True
+            if losses and not mates and not move.promotion:
+                exposed.add(action)
             scores[action] = (-draws, mates, -losses, len(legal), -mobility)
     if not scores:
         return None
@@ -293,5 +305,9 @@ def king_plan(
     ranked = sorted(scores, key=scores.get, reverse=True)
     if safe_coverage == positions.keys():
         ranked = [action for action in ranked if scores[action][0] == 0]
+    # The same alternative must work everywhere. Preserve potential mates
+    # and promotions, including when other actions have already been refused.
+    if centers and protected_alternative:
+        ranked = [action for action in ranked if action not in exposed]
     forced = [action for action in ranked if scores[action][1] == len(positions)]
     return KingPlan(state["move_number"], frozenset(positions), forced or ranked, len(forced) == 1)
