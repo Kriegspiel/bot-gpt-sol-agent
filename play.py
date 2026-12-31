@@ -15,6 +15,7 @@ DROP_ATTEMPT = re.compile(r"[PNBRQ]@[a-h][1-8]")
 SQUARE = re.compile(r"\b[a-h][1-8]\b", re.IGNORECASE)
 MATERIAL_FIELDS = ("pieces_remaining", "pawns_captured")
 RESERVE_FIELDS = ("pawns", "knights", "bishops", "rooks", "queens")
+ENDGAME_PIECES = 12
 MODEL_SUBMISSION_RESERVE_SECONDS = 4.0
 CLOCK_SAFETY_SECONDS = 0.5
 CLOCK_RESERVE_SECONDS = 120.0
@@ -150,7 +151,7 @@ def lesson_query(state: dict) -> str:
     own_board = state["your_fen"].split()[0].lower()
     own_pieces = sum(own_board.count(piece) for piece in "pnbrqk")
     opponent_pieces = state["material_summary"][opponent].get("pieces_remaining")
-    if isinstance(opponent_pieces, int) and own_pieces + opponent_pieces <= 12:
+    if isinstance(opponent_pieces, int) and own_pieces + opponent_pieces <= ENDGAME_PIECES:
         phase = "endgame"
     else:
         phase = "opening" if full_move_number(state) <= 10 else "middlegame"
@@ -230,6 +231,30 @@ def last_opponent_move(state: dict) -> str:
                 if item.get("actor") == "opponent" and item.get("kind") in {"move", "capture"}:
                     return item.get("message", "")
     return ""
+
+
+def checker_capture_probe(state: dict, attempts: list[str]) -> str | None:
+    """During a quiet line check, a legal king step along the line takes the checker."""
+    if state["rule_variant"] != "wild16":  # Refusals must remain private.
+        return None
+    message = last_opponent_move(state)
+    if message == "Opponent move — Move complete · Check on rank":
+        lines, index = chess.BB_RANKS, chess.square_rank
+    elif message == "Opponent move — Move complete · Check on file":
+        lines, index = chess.BB_FILES, chess.square_file
+    else:
+        return None  # A diagonal checker could be a pawn. Moving away could succeed.
+    counts = [state["material_summary"][side].get("pieces_remaining") for side in ("white", "black")]
+    if not all(type(n) is int and n > 0 for n in counts) or sum(counts) > ENDGAME_PIECES:
+        return None
+    board = chess.Board(state["your_fen"])
+    king = board.king(board.turn)
+    if king is None:
+        return None
+    # A more distant rook or queen still attacks the king's new square.
+    targets = chess.BB_KING_ATTACKS[king] & lines[index(king)]
+    steps = {chess.square_name(king) + chess.square_name(to) for to in chess.scan_forward(targets)}
+    return next((attempt for attempt in attempts if attempt in steps), None)
 
 
 def ongoing_rejections(state: dict) -> set[str]:

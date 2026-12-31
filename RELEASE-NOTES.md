@@ -1,5 +1,14 @@
 # Release notes
 
+## 1.8.0 — Probe for the checking piece in Wild 16 endings
+
+- After a rank or file check without a capture, try adjacent king steps
+  along that line before requesting a move plan. A legal step takes the
+  checking rook or queen. Limit this to Wild 16 positions with at most
+  12 pieces, where refusals are private.
+- Recheck the available attempts and original deadline after every refusal.
+  Keep the existing play request cap, time limits and submission journal.
+
 ## 1.7.0 — Plan captures after a blocked pawn advance
 
 - Give the model capture options to consider if a one-square pawn push is

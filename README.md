@@ -29,6 +29,17 @@ model and local fallback use this same list. The referee still decides which
 attempts succeed. If no attempt matches the geometry, the runner falls back
 to the remaining available actions.
 
+In Wild 16 endings with at most 12 pieces including both kings, the runner
+can try to take a checking rook or queen before asking for a move plan.
+After a rank or file check without a capture, the king can only step along
+that line by taking the checker. It can try both adjacent squares if the
+referee offers them. Each refusal is private. The runner refreshes the
+position and gives any refusals to the model if it still needs a plan.
+It requires more than nine seconds of the original model budget before each
+probe, leaving four seconds for submission and refresh above the five-second
+minimum for inference. The journal marks these attempts as
+`checker_capture_probe`.
+
 A refused one-square pawn advance reveals a blocker if the mover is out of
 check and the advance cannot expose a line to its king. Before the attempt,
 the model can plan possible captures of that blocker. After a confirmed
