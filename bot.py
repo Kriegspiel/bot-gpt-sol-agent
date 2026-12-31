@@ -21,7 +21,7 @@ from endgame import KingPlan, king_plan
 from memory import MemoryStore
 from play import (
     PLAN_SCHEMA, TurnBudget, clock_seconds, fallback_rank, full_move_number, lesson_query,
-    model_context, parse_plan, play_instructions, project, turn_key,
+    model_context, ongoing_rejections, parse_plan, play_instructions, project, turn_key,
 )
 from provider import ModelUnavailable, Provider
 from provider_budget import MonthlyBudgetLedger
@@ -86,17 +86,6 @@ def player_color(game: dict) -> str | None:
         if (game.get(side) or {}).get("username", "").lower() == USERNAME:
             return side
     return None
-
-
-def ongoing_rejections(state: dict) -> set[str]:
-    side = state["your_color"]
-    return {
-        item["move_uci"]
-        for turn in state["referee_turns"][-2:]
-        if turn["turn"] == full_move_number(state)
-        for item in turn[side]
-        if item.get("kind") == "illegal_move" and item.get("move_uci")
-    }
 
 
 def confirmed_refusal(before: dict, after: dict, action: str, answer: dict) -> bool:

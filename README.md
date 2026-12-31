@@ -29,6 +29,15 @@ model and local fallback use this same list. The referee still decides which
 attempts succeed. If no attempt matches the geometry, the runner falls back
 to the remaining available actions.
 
+A refused one-square pawn advance reveals a blocker if the mover is out of
+check and the advance cannot expose a line to its king. Before the attempt,
+the model can plan possible captures of that blocker. After a confirmed
+refusal, the runner rules out paths through the square and drops onto it.
+The fallback favors taking the blocker with another pawn. The referee still
+decides whether any capture works. A refused promotion also rules out the
+other promotion pieces on the same route. These deductions expire when
+the turn ends.
+
 When public material leaves the opponent with only a king, the runner tracks
 possible king squares from its own board, checks, captures and confirmed
 refusals. Each quiet reply moves those possibilities one king step. After a

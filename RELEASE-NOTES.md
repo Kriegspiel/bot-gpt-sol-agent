@@ -1,5 +1,14 @@
 # Release notes
 
+## 1.7.0 — Plan captures after a blocked pawn advance
+
+- Give the model capture options to consider if a one-square pawn push is
+  refused. Check the announced threats and possible pins before inferring
+  a blocker. Favor pawn captures of confirmed blockers in local fallback.
+- Recheck planned backups against this turn’s confirmed refusals. Skip
+  moves that need a blocked square empty and other promotion choices on
+  a refused route. Preserve existing clock, request and memory limits.
+
 ## 1.6.0 — Learn from longer games
 
 - Fit longer reviews into the existing request limit by matching confirmed
