@@ -17,7 +17,7 @@ from sqlite3 import OperationalError
 import requests
 
 from clock_policy import MIN_PLAY_REQUEST_SECONDS, reasoning_for
-from endgame import KingPlan, king_plan, last_checker_capture
+from endgame import KingPlan, king_plan, last_checker_capture, mating_followups
 from memory import MemoryStore
 from play import (
     MODEL_SUBMISSION_RESERVE_SECONDS, PLAN_SCHEMA, TurnBudget, checker_capture_probe, clock_seconds,
@@ -120,6 +120,7 @@ class Player:
         self.now = now
         self.beliefs: list[str] = []
         self.king_plan: KingPlan | None = None
+        self.followups: dict = {}
         self.current_turn = None
         self.budget = None
         self.model_calls = 0
@@ -172,6 +173,7 @@ class Player:
         )
 
     def candidates(self, state: dict, rejected: set[str]) -> list[str]:
+        self.followups = {}
         attempts = fallback_rank(state, rejected)
         if self.budget.act_until - self.now() < 0.5:
             self.king_plan = None
@@ -179,7 +181,16 @@ class Player:
         # Only referee refusals constrain the king. Unconfirmed journal
         # intents prevent duplicate submissions but provide no board evidence.
         self.king_plan = king_plan(state, attempts, ongoing_rejections(state), self.king_plan)
-        return self.king_plan.attempts if self.king_plan else attempts
+        if self.king_plan:
+            return self.king_plan.attempts
+        if not rejected:
+            self.followups = mating_followups(state, attempts)
+        # A hidden defender can invalidate a projected mate. Keep every
+        # attempt available and let the model choose the actual plan.
+        if not self.followups:
+            return attempts
+        preferred = [h["attempt"] for h in self.followups["moves"] if h["supported"] and not h["stalemates_on"]]
+        return preferred + [a for a in attempts if a not in preferred]
 
     def play(self, state: dict, sampled_at: float, stop: threading.Event) -> None:
         expected = turn_key(state)
@@ -239,6 +250,8 @@ class Player:
                 )
                 if self.king_plan:
                     context["opponent_king_hypotheses"] = self.king_plan.hint()
+                if self.followups:
+                    context["mating_followups"] = self.followups
                 future = self.provider.start(
                     purpose="play", game_id=self.game_id, instructions=self.instructions,
                     context=context, schema=PLAN_SCHEMA, deadline=budget.model_until,

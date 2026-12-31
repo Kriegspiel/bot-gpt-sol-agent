@@ -49,6 +49,21 @@ decides whether any capture works. A refused promotion also rules out the
 other promotion pieces on the same route. These deductions expire when
 the turn ends.
 
+After giving check without a capture and receiving a quiet reply, the
+runner can show the model up to three possible mating moves. It needs
+a rook or queen and an opponent with two or three pieces including the
+king. It rewinds its own last move, finds king squares that fit the
+announced check and tests one-step escapes on otherwise clear lines.
+The `mating_followups` field lists hypothetical mate and stalemate squares.
+The enemy could have blocked the check or have a hidden defender, so
+these hints cannot establish mate or bypass the model.
+
+The runner excludes hints that let the king take a major piece in any
+tested position. Local fallback prefers supported moves with no stalemate
+in the test positions. The model retains every available choice. Hints
+expire after the first attempt. The search skips castling, RAND,
+CrazyKrieg and turns with less than half a second left to act.
+
 When the opponent has a king and one other piece, a single check identifies
 that piece as the checker. If the runner has a rook or queen, it tests the
 offered attempts against all placements consistent with its own pieces and
