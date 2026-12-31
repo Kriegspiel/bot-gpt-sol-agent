@@ -1,7 +1,8 @@
-"""Plan against a publicly bare king using only the mover's projection."""
+"""Plan conversions to and against a lone king from the mover's projection."""
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from dataclasses import dataclass
 
 import chess
@@ -44,6 +45,80 @@ def _matches_check(board: chess.Board, square: int, message: str) -> bool:
     rising = chess.square_file(attacker) - file == chess.square_rank(attacker) - rank
     is_long = rising == ((file < 4) == (rank < 4))
     return ("Check on long diagonal" if is_long else "Check on short diagonal") in message
+
+
+def _checked_positions(board: chess.Board, message: str) -> Iterator[chess.Board]:
+    """The only opposing piece besides the king must be the announced checker."""
+    king = board.king(board.turn)
+    if king is None or "Double check" in message:
+        return
+    checks = set(message.split(" · "))
+    if checks & {"Check on rank", "Check on file"}:
+        kinds = (chess.ROOK, chess.QUEEN)
+    elif checks & {"Check on long diagonal", "Check on short diagonal"}:
+        kinds = (chess.BISHOP, chess.QUEEN, chess.PAWN)
+    elif checks & {"Check by knight", "Knight check"}:
+        kinds = (chess.KNIGHT,)
+    else:
+        return
+
+    for square in chess.SquareSet(~board.occupied):
+        for kind in kinds:
+            if kind == chess.PAWN and chess.square_rank(square) in (0, 7):
+                continue
+            checked = board.copy(stack=False)
+            checked.turn = not board.turn
+            checked.set_piece_at(square, chess.Piece(kind, checked.turn))
+            if not _matches_check(checked, king, message):
+                continue
+            checked.turn = board.turn
+            for other in chess.SquareSet(~checked.occupied):
+                if checked.is_attacked_by(board.turn, other):
+                    continue
+                position = checked.copy(stack=False)
+                position.set_piece_at(other, chess.Piece(chess.KING, not board.turn))
+                if position.is_check():  # The other king cannot block the announced line.
+                    yield position
+
+
+def last_checker_capture(state: dict, attempts: list[str]) -> str | None:
+    """Try a capture only if every acceptance safely leaves an opposing bare king."""
+    opponent = "black" if state["your_color"] == "white" else "white"
+    if (
+        state["rule_variant"] in {"rand", "crazykrieg"}
+        or state["material_summary"][opponent].get("pieces_remaining") != 2
+    ):
+        return None
+    board = chess.Board(state["your_fen"])
+    if not (board.rooks or board.queens) or board.occupied_co[not board.turn]:
+        return None
+    positions = list(_checked_positions(board, last_opponent_move(state)))
+    if not positions:
+        return None
+    for action in attempts:
+        if action == "ask_any":
+            continue
+        move = chess.Move.from_uci(action)
+        possible = False
+        for position in positions:
+            if not position.is_legal(move):
+                continue
+            if not position.is_capture(move):
+                break  # The move could just interpose or escape.
+            position.push(move)
+            majors = position.queens | position.rooks
+            unsafe = position.is_stalemate() or any(
+                not (majors & ~chess.BB_SQUARES[reply.to_square])
+                for reply in position.generate_legal_captures()
+            )
+            position.pop()
+            if unsafe:
+                break
+            possible = True
+        else:
+            if possible:
+                return action
+    return None
 
 
 def _locations(state: dict, board: chess.Board, previous: KingPlan | None) -> set[int]:
