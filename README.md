@@ -49,6 +49,14 @@ decides whether any capture works. A refused promotion also rules out the
 other promotion pieces on the same route. These deductions expire when
 the turn ends.
 
+If an ordinary pawn capture fails outside check and the pawn cannot
+expose its king, its destination is empty. The runner skips other pawn
+captures on that square in the current plan and fallback. It keeps pawn
+advances, piece moves and drops to the square. A replan receives
+`confirmed_empty_squares_this_turn` and omits any contingency for a
+blocker there. This check skips possible en passant ranks. Only a
+referee refusal on the current turn counts as evidence.
+
 After giving check without a capture and receiving a quiet reply, the
 runner can show the model up to three possible mating moves. It needs
 a rook or queen and an opponent with two or three pieces including the
