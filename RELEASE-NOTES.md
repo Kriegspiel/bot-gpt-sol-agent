@@ -1,5 +1,15 @@
 # Release notes
 
+## 1.6.0 — Learn from longer games
+
+- Fit longer reviews into the existing request limit by matching confirmed
+  decisions to original replay events and removing repeated observations.
+- When a complete replay still exceeds the limit, keep the opening, finish
+  and tactical excerpts across the game. Reject any lesson that cites an
+  event omitted from the review.
+- Keep game identifiers out of the model input and record review coverage
+  in the local result. Existing reviews and lesson snapshots stay unchanged.
+
 ## 1.5.0 — Lone king endings
 
 - Track possible king squares across turns using only public material and

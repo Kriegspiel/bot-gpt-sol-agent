@@ -371,7 +371,8 @@ class Worker:
             raise ModelUnavailable("review worker stopping")
         deadline = time.monotonic() + 65
         future = self.provider.start(
-            purpose="review", game_id=context["game_code"], context=context,
+            purpose="review", game_id=context["game_code"],
+            context={key: value for key, value in context.items() if key not in {"game_id", "game_code"}},
             instructions=f"{REVIEW_INSTRUCTIONS}\n\n{rules_for(context['rule_variant'])}",
             schema=REVIEW_OUTPUT_SCHEMA, deadline=deadline,
             effort="medium", max_tokens=4096,

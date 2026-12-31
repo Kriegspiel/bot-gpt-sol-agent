@@ -484,9 +484,11 @@ class PlayerTests(unittest.TestCase):
         self.assertIsNone(worker.fetch_review(lookup))
         self.assertEqual(worker.fetch_review(lookup), {"transcript": "completed replay"})
         self.assertEqual(sum(path.endswith("/review") for _, path in api.calls), 1)
-        context = {"game_code": GAME["game_code"], "rule_variant": "english"}
+        context = {"game_id": GAME["game_id"], "game_code": GAME["game_code"], "rule_variant": "english"}
         self.assertEqual(worker.model_review(context), {"lessons": []})
         self.assertEqual(provider.requests[0]["purpose"], "review")
+        self.assertEqual(provider.requests[0]["game_id"], GAME["game_code"])
+        self.assertEqual(provider.requests[0]["context"], {"rule_variant": "english"})
         self.assertIn(rules_for("english"), provider.requests[0]["instructions"])
 
 

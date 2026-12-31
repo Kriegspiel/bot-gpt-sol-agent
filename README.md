@@ -69,6 +69,20 @@ scoped to an opponent's stable account ID. The worker batches approved lesson
 text for embedding with `text-embedding-3-small` and saves each vector in
 SQLite. This also indexes lessons already in memory.
 
+Each review uses a single request with a 256,000-character input limit.
+If the replay and journal exceed it, the worker removes repeated observations
+and links confirmed decision metadata to replay events by turn, action and
+referee result. If the replay still exceeds the limit, the worker preserves
+the opening and finish and selects eight-event excerpts across the game.
+Each excerpt after the opening carries its starting position. A lesson must
+cite original event numbers actually included in the request. Questions and
+refusals count as events. Game identifiers stay out of the model input.
+
+The local result records `review_format` (`full`, `compact` or `excerpts`),
+`included_replay_events` and the original `replay_events` count. A review
+whose opening and finish cannot fit still records `replay_exceeds_review_limit`
+without calling the model. Earlier skipped reviews remain complete.
+
 On the first turn and after every 10 full moves, a query summarizes own
 material, public counts, and recent referee announcements. The worker ranks
 matching ruleset and opponent lessons by semantic similarity, then confidence
