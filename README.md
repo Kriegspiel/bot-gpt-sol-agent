@@ -87,7 +87,14 @@ Regular lesson searches include a cue about avoiding stalemate.
 
 The runner tests available moves locally against each possible king using
 `chess`. It excludes moves that can stalemate when safer alternatives cover
-every possible king location. A unique move that mates in every case is
+every possible king location. When those locations fit within one 3×3
+area, the runner also checks whether the king could take a rook or queen
+on its next move. It removes such attempts only when a single alternative
+can be played safely without stalemate from every tracked position. This
+extra check preserves promotions and moves that could give immediate mate.
+It can exclude a move that would have been safe at the king’s actual square.
+
+A unique move that mates in every case is
 played without a move request to the model. With less than half a second
 left to act, the runner skips this search. RAND and CrazyKrieg retain their
 usual planning because RAND awards stalemate and CrazyKrieg allows drops.

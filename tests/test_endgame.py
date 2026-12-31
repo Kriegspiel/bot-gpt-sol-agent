@@ -7,7 +7,7 @@ from unittest.mock import patch
 import chess
 
 from bot import Player
-from endgame import king_plan
+from endgame import KingPlan, king_plan
 from memory import MemoryStore
 from play import fallback_rank, lesson_query, project
 from test_player import GAME, FakeAPI, FakeProvider, state
@@ -108,6 +108,54 @@ class BareKingTests(unittest.TestCase):
         self.assertNotIn("stalemate", lesson_query(view))
 
 
+class MajorPieceSafetyTests(unittest.TestCase):
+    def shortlist(self, layout, squares, moves, *, side="white"):
+        view = ending(actions=moves.split())
+        view.update(your_fen=f"{layout} {side[0]} - - 0 1", turn=side, your_color=side, referee_turns=[])
+        if side == "black":
+            view["material_summary"] = {"white": {"pieces_remaining": 1}, "black": {"pieces_remaining": 2}}
+            view["move_number"] += 1
+        locations = frozenset(chess.parse_square(sq) for sq in squares.split())
+        previous = KingPlan(view["move_number"], locations, [], False)
+        result = plan(view, previous=previous)
+        self.assertEqual(result.squares, locations)
+        return result.attempts
+
+    def test_skip_an_undefended_queen_for_both_colors(self):
+        self.assertEqual(self.shortlist("4K3/8/6Q1/8/8/8/8/8", "h8", "g6g7 g6g2"), ["g6g2"])
+        self.assertEqual(self.shortlist("8/8/8/8/8/6q1/8/4k3", "h1", "g3g2 g3g7", side="black"), ["g3g7"])
+
+    def test_account_for_a_stationary_rook_when_moving_its_defender(self):
+        board = "8/8/8/8/8/8/8/K1R4Q"
+        moves = "h1h2 h1g1 c1b1"
+        self.assertCountEqual(self.shortlist(board, "d2 d3", moves), ["h1g1", "c1b1"])
+        # Dispersed hypotheses could suppress too many ways to make progress.
+        self.assertCountEqual(self.shortlist(board, "d2 a7", moves), moves.split())
+
+    def test_require_one_safe_alternative_legal_in_every_position(self):
+        board = "8/8/8/8/6K1/8/8/2Q5"
+        squares = "d5 e5 d7 e7 f7 d6 f6"
+        # The two king moves cover the possibilities together. Neither is universal.
+        self.assertCountEqual(self.shortlist(board, squares, "c1c8 g4f4 g4g5"), ["c1c8", "g4f4", "g4g5"])
+        self.assertNotIn("c1c8", self.shortlist(board, squares, "c1c8 g4f4 g4g5 c1e3"))
+        self.assertEqual(self.shortlist(board, squares, "c1c8"), ["c1c8"])
+
+    def test_keep_a_move_that_can_mate_even_if_it_could_lose_a_rook(self):
+        layout = "8/7Q/1R6/5N2/8/8/8/K7"
+        self.assertCountEqual(self.shortlist(layout, "c8 e8", "b6d6 h7c7 b6b8"), ["b6b8", "b6d6"])
+        for square in (chess.C8, chess.E8):
+            board = chess.Board(layout)
+            board.set_piece_at(square, chess.Piece(chess.KING, chess.BLACK))
+            board.push_uci("b6b8")
+            self.assertEqual(board.is_checkmate(), square == chess.E8)
+            self.assertEqual(board.is_legal(chess.Move.from_uci("c8b8")), square == chess.C8)
+
+    def test_keep_promotions_and_do_not_force_underpromotion(self):
+        layout = "8/P7/8/8/8/8/7R/7K"
+        moves = "h2h3 a7a8q a7a8r a7a8n a7a8b"
+        self.assertCountEqual(self.shortlist(layout, "b7", moves), moves.split())
+
+
 class EndgamePlayerTests(unittest.TestCase):
     def setUp(self):
         folder = TemporaryDirectory()
@@ -139,6 +187,17 @@ class EndgamePlayerTests(unittest.TestCase):
         self.assertNotIn("hidden", str(context))
         self.assertEqual(self.api.calls[-1][2], {"uci": "g6e4"})
         self.assertEqual(self.player.beliefs, [])
+
+    def test_model_cannot_restore_an_exposed_queen_on_refresh(self):
+        view = ending(actions=("g6g7", "g6g2"))
+        view["your_fen"] = "4K3/8/6Q1/8/8/8/8/8 w - - 0 1"
+        self.provider.responses.append({"attempts": ["g6g7", "g6g2"], "hypotheses": [], "rationale": "Check."})
+        self.api.states.append(view)
+        self.player.play(view, 100, threading.Event())
+        request, = self.provider.requests
+        self.assertEqual(request["context"]["available_attempts"], ["g6g2"])
+        self.assertEqual(self.api.calls[-1][2], {"uci": "g6g2"})
+        self.assertEqual(request["deadline"], self.player.budget.model_until)
 
     def test_nearly_expired_clock_skips_search(self):
         with patch("bot.king_plan") as search:
