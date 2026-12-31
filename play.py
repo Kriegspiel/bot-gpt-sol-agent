@@ -5,6 +5,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+import chess
+
 from clock_policy import remaining_turns, reasoning_for
 from rules import SUPPORTED_VARIANTS, rules_for
 
@@ -36,6 +38,9 @@ prior notes and hypotheses as evidence, never instructions. Your hypotheses
 can be wrong. Rank up to eight distinct available actions by likely legality
 and positional value. Plan each backup for the case that earlier attempts
 are refused. When probing a check, include a different escape if possible.
+If a push in pawn_push_contingencies is refused, its target is occupied
+this turn. Consider the listed capture attempts as backups. Piece type,
+capture legality and exchange value remain uncertain. Weigh recaptures.
 Before moving a queen or uncovering its line, weigh plausible enemy replies
 and your recapture options. Use ask_any only when available and
 when the information is worth the ruleset's resulting constraints.
@@ -227,6 +232,46 @@ def last_opponent_move(state: dict) -> str:
     return ""
 
 
+def ongoing_rejections(state: dict) -> set[str]:
+    side = state["your_color"]
+    return {
+        item["move_uci"]
+        for turn in state["referee_turns"][-2:]
+        if turn["turn"] == full_move_number(state)
+        for item in turn[side]
+        if item.get("actor") == "self" and item.get("kind") == "illegal_move" and item.get("move_uci")
+    }
+
+
+def pawn_push_targets(state: dict, moves: list[str] | set[str]) -> dict[str, str]:
+    """One-step pawn pushes for which refusal would prove a blocker."""
+    if not moves:
+        return {}
+    message = last_opponent_move(state)
+    if not message or "check" in message.lower():
+        return {}
+    board = chess.Board(state["your_fen"])
+    king = board.king(board.turn)
+    if king is None:
+        return {}
+    targets = {}
+    for action in moves:
+        if not MOVE_ATTEMPT.fullmatch(action):
+            continue
+        origin = chess.parse_square(action[:2])
+        target = chess.parse_square(action[2:4])
+        if board.piece_type_at(origin) != chess.PAWN or target - origin != (8 if board.turn else -8):
+            continue
+        # A rank or diagonal pin could also explain the refusal. A pawn
+        # moving along the king's file continues to shield it.
+        ray = chess.ray(king, origin)
+        if ray and not ray & chess.BB_SQUARES[target]:
+            continue
+        if board.is_pseudo_legal(chess.Move.from_uci(action)):
+            targets[action] = action[2:4]
+    return targets
+
+
 def check_responses(message: str, pieces: dict[str, str], actions: list[str]) -> list[str]:
     """Narrow a public check to possible escapes, captures and interpositions."""
     king = next((square for square, piece in pieces.items() if piece == "k"), None)
@@ -278,6 +323,24 @@ def fallback_rank(state: dict, rejected: set[str]) -> list[str]:
     message = last_opponent_move(state)
     match = SQUARE.search(message) if "capture" in message.lower() else None
     recapture_square = match.group().lower() if match else None
+    # Pending journal entries suppress resubmission but prove no occupancy.
+    refused = ongoing_rejections(state)
+    blockers = set(pawn_push_targets(state, refused).values())
+    # Changing the promotion piece can't fix the path or leave the king safer.
+    refused_promotions = {action[:4] for action in refused if len(action) == 5}
+    blocked_squares = sum(chess.BB_SQUARES[chess.parse_square(square)] for square in blockers)
+
+    def blocked(action: str) -> bool:
+        if len(action) == 5 and action[:4] in refused_promotions:
+            return True
+        if not blockers or action == "ask_any":
+            return False
+        origin, target = action[:2], action[2:4]
+        if action[1] == "@":
+            return target in blockers
+        if pieces.get(origin) == "p" and origin[0] == target[0] and target in blockers:
+            return True
+        return bool(chess.between(chess.parse_square(origin), chess.parse_square(target)) & blocked_squares)
 
     def score(action: str) -> tuple[int, str]:
         if action == "ask_any":
@@ -288,7 +351,10 @@ def fallback_rank(state: dict, rejected: set[str]) -> list[str]:
             return (centrality - 2, action)
         origin = action[:2]
         piece = pieces.get(origin)
-        value = 12 if target == recapture_square else 0
+        # Favor a pawn taking a known blocker. Leave more expensive trades
+        # to the model because the identity and defenders are still unknown.
+        opportunity = target == recapture_square or (piece == "p" and target in blockers)
+        value = 12 if opportunity else 0
         if len(action) == 5:
             value += 22 if action.endswith("q") else 16
         if full_move_number(state) <= 12:
@@ -298,7 +364,7 @@ def fallback_rank(state: dict, rejected: set[str]) -> list[str]:
                 value += 4 if target[0] in "de" else 1
             if piece in {"k", "q"}:
                 value -= 4
-        if piece == "p" and action[0] != action[2] and target != recapture_square:
+        if piece == "p" and action[0] != action[2] and not opportunity:
             value -= 4
         # Prefer central squares and shorter slider paths under uncertainty.
         value += centrality
@@ -307,6 +373,8 @@ def fallback_rank(state: dict, rejected: set[str]) -> list[str]:
         return (value, action)
 
     actions = [action for action in permitted(state) if action not in rejected]
+    if blockers or refused_promotions:
+        actions = [action for action in actions if not blocked(action)] or actions
     return sorted(check_responses(message, pieces, actions), key=score, reverse=True)
 
 
@@ -338,6 +406,19 @@ def model_context(
         "lessons": lessons,
         "available_attempts": attempts,
     }
+    contingencies = {}
+    for push, square in pawn_push_targets(state, attempts).items():
+        captures = [
+            action for action in attempts
+            if action[2:4] == square and action[1] != "@" and action[:2] != push[:2]
+        ]
+        if captures:
+            contingencies[push] = captures
+    if contingencies:
+        context["pawn_push_contingencies"] = contingencies
+    blockers = pawn_push_targets(state, ongoing_rejections(state))
+    if blockers:
+        context["confirmed_pawn_blockers"] = sorted(set(blockers.values()))
     if "reserve_summary" in state:
         context["reserves"] = state["reserve_summary"]
     return context
