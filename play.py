@@ -302,33 +302,46 @@ def ongoing_rejections(state: dict) -> set[str]:
     }
 
 
-def pawn_push_targets(state: dict, moves: list[str] | set[str]) -> dict[str, str]:
-    """One-step pawn pushes for which refusal would prove a blocker."""
+def _pawn_targets(state: dict, moves: list[str] | set[str]) -> tuple[dict[str, str], set[str]]:
+    """Pawn routes whose refusal would reveal an occupied or empty square."""
     if not moves:
-        return {}
+        return {}, set()
     message = last_opponent_move(state)
     if not message or "check" in message.lower():
-        return {}
+        return {}, set()
     board = chess.Board(state["your_fen"])
     king = board.king(board.turn)
     if king is None:
-        return {}
-    targets = {}
+        return {}, set()
+    pushes, captures = {}, set()
     for action in moves:
         if not MOVE_ATTEMPT.fullmatch(action):
             continue
         origin = chess.parse_square(action[:2])
         target = chess.parse_square(action[2:4])
-        if board.piece_type_at(origin) != chess.PAWN or target - origin != (8 if board.turn else -8):
+        if board.piece_type_at(origin) != chess.PAWN or board.piece_at(target):
             continue
-        # A rank or diagonal pin could also explain the refusal. A pawn
-        # moving along the king's file continues to shield it.
+        # Vacating a possible pin can cause a refusal even on an occupied
+        # capture square. Moving along the pin still shields the king.
         ray = chess.ray(king, origin)
         if ray and not ray & chess.BB_SQUARES[target]:
             continue
-        if board.is_pseudo_legal(chess.Move.from_uci(action)):
-            targets[action] = action[2:4]
-    return targets
+        if target - origin == (8 if board.turn else -8):
+            if board.is_pseudo_legal(chess.Move.from_uci(action)):
+                pushes[action] = action[2:4]
+        elif (
+            board.attacks_mask(origin) & chess.BB_SQUARES[target]
+            and (len(action) == 5) == (chess.square_rank(target) in (0, 7))
+            # A second pawn might still capture en passant on an empty square.
+            and chess.square_rank(target) != (5 if board.turn else 2)
+        ):
+            captures.add(action[2:4])
+    return pushes, captures
+
+
+def pawn_push_targets(state: dict, moves: list[str] | set[str]) -> dict[str, str]:
+    """One-step pawn pushes for which refusal would prove a blocker."""
+    return _pawn_targets(state, moves)[0]
 
 
 def check_responses(message: str, pieces: dict[str, str], actions: list[str]) -> list[str]:
@@ -384,7 +397,8 @@ def fallback_rank(state: dict, rejected: set[str]) -> list[str]:
     recapture_square = match.group().lower() if match else None
     # Pending journal entries suppress resubmission but prove no occupancy.
     refused = ongoing_rejections(state)
-    blockers = set(pawn_push_targets(state, refused).values())
+    pushes, empty = _pawn_targets(state, refused)
+    blockers = set(pushes.values())
     # Changing the promotion piece can't fix the path or leave the king safer.
     refused_promotions = {action[:4] for action in refused if len(action) == 5}
     blocked_squares = sum(chess.BB_SQUARES[chess.parse_square(square)] for square in blockers)
@@ -392,9 +406,13 @@ def fallback_rank(state: dict, rejected: set[str]) -> list[str]:
     def blocked(action: str) -> bool:
         if len(action) == 5 and action[:4] in refused_promotions:
             return True
-        if not blockers or action == "ask_any":
+        if action == "ask_any":
             return False
         origin, target = action[:2], action[2:4]
+        if pieces.get(origin) == "p" and origin[0] != target[0] and target in empty:
+            return True
+        if not blockers:
+            return False
         if action[1] == "@":
             return target in blockers
         if pieces.get(origin) == "p" and origin[0] == target[0] and target in blockers:
@@ -432,7 +450,7 @@ def fallback_rank(state: dict, rejected: set[str]) -> list[str]:
         return (value, action)
 
     actions = [action for action in permitted(state) if action not in rejected]
-    if blockers or refused_promotions:
+    if blockers or empty or refused_promotions:
         actions = [action for action in actions if not blocked(action)] or actions
     return sorted(check_responses(message, pieces, actions), key=score, reverse=True)
 
@@ -465,8 +483,11 @@ def model_context(
         "lessons": lessons,
         "available_attempts": attempts,
     }
+    blockers, empty = _pawn_targets(state, ongoing_rejections(state))
     contingencies = {}
     for push, square in pawn_push_targets(state, attempts).items():
+        if square in empty:
+            continue
         captures = [
             action for action in attempts
             if action[2:4] == square and action[1] != "@" and action[:2] != push[:2]
@@ -475,9 +496,10 @@ def model_context(
             contingencies[push] = captures
     if contingencies:
         context["pawn_push_contingencies"] = contingencies
-    blockers = pawn_push_targets(state, ongoing_rejections(state))
     if blockers:
         context["confirmed_pawn_blockers"] = sorted(set(blockers.values()))
+    if empty:
+        context["confirmed_empty_squares_this_turn"] = sorted(empty)
     if "reserve_summary" in state:
         context["reserves"] = state["reserve_summary"]
     return context

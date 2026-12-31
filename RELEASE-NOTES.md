@@ -1,5 +1,15 @@
 # Release notes
 
+## 1.13.0 — Check pawn capture backups against referee evidence
+
+- After a refused diagonal pawn capture proves a square empty, skip
+  attempts by another pawn to capture there during the same turn.
+  Keep quiet moves and drops to the square. Show the evidence if the
+  model replans and clear any blocker contingency for that square.
+- Preserve all options when a pin or check could explain the refusal.
+  Skip the inference on possible en passant ranks. Use only confirmed
+  referee responses and keep the existing model and clock limits.
+
 ## 1.12.0 — Bring endgame advice into the next plan
 
 - Check the saved lessons when public captures take the board down to

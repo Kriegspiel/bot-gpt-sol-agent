@@ -3,6 +3,8 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+import chess
+
 from bot import Player
 from memory import MemoryStore
 from play import fallback_rank, model_context, ongoing_rejections, pawn_push_targets, project
@@ -41,7 +43,98 @@ def context(view, pending=()):
     )
 
 
+def paired_pawns(variant="berkeley"):
+    view = position(variant)
+    view.update(
+        your_fen="8/8/8/8/2PPP3/8/8/7K w - - 0 1",
+        allowed_moves=["c4d5", "e4d5", "d4d5", "e4f5", "h1g1"],
+        material_summary={"white": {"pieces_remaining": 4}, "black": {"pieces_remaining": 8}},
+    )
+    return view
+
+
 class PawnProbeTests(unittest.TestCase):
+    def test_skip_other_captures_of_proven_empty_square_but_keep_pushes_and_drops(self):
+        for variant in SUPPORTED_VARIANTS:
+            with self.subTest(variant=variant):
+                view = paired_pawns(variant)
+                if variant == "crazykrieg":
+                    view["allowed_moves"].append("N@d5")
+                self.assertNotIn("confirmed_empty_squares_this_turn", context(view))
+                retry = context(refuse(view, "c4d5"))
+                self.assertEqual(retry["confirmed_empty_squares_this_turn"], ["d5"])
+                expected = {"d4d5", "e4f5", "h1g1"}
+                if variant == "crazykrieg":
+                    expected.add("N@d5")
+                if "ask_any" in view["possible_actions"]:
+                    expected.add("ask_any")
+                self.assertCountEqual(retry["available_attempts"], expected)
+
+    def test_pinned_pawn_can_fail_while_another_can_capture(self):
+        hidden = chess.Board("2r4k/8/8/3p4/2P1P3/8/8/2K5 w - - 0 1")
+        self.assertFalse(hidden.is_legal(chess.Move.from_uci("c4d5")))
+        self.assertTrue(hidden.is_legal(chess.Move.from_uci("e4d5")))
+        view = paired_pawns()
+        view.update(your_fen="8/8/8/8/2P1P3/8/8/2K5 w - - 0 1", allowed_moves=["c4d5", "e4d5", "c1b1"])
+        retry = context(refuse(view, "c4d5"))
+        self.assertNotIn("confirmed_empty_squares_this_turn", retry)
+        self.assertIn("e4d5", retry["available_attempts"])
+
+    def test_empty_target_clears_conditional_capture_without_removing_a_rook_move(self):
+        view = paired_pawns()
+        view.update(your_fen="8/8/8/R7/2PPP3/8/8/7K w - - 0 1")
+        view["allowed_moves"].append("a5d5")
+        self.assertIn("a5d5", context(view)["pawn_push_contingencies"]["d4d5"])
+        retry = context(refuse(view, "c4d5"))
+        self.assertNotIn("d4d5", retry.get("pawn_push_contingencies", {}))
+        self.assertIn("a5d5", retry["available_attempts"])
+
+    def test_protect_possible_en_passant_and_avoid_inference_during_check(self):
+        view = paired_pawns()
+        view.update(your_fen="8/8/8/2P1P3/8/8/8/7K w - - 0 1", allowed_moves=["c5d6", "e5d6", "h1g1"])
+        retry = context(refuse(view, "c5d6"))
+        self.assertNotIn("confirmed_empty_squares_this_turn", retry)
+        self.assertIn("e5d6", retry["available_attempts"])
+        for reply in ("", "Opponent move — Move complete · Check on file"):
+            view = paired_pawns()
+            view["referee_turns"][0]["black"][0]["message"] = reply
+            self.assertNotIn("confirmed_empty_squares_this_turn", context(refuse(view, "c4d5")))
+
+    def test_unconfirmed_intents_and_earlier_turns_never_prove_an_empty_square(self):
+        view = paired_pawns()
+        self.assertIn("e4d5", context(view, ["c4d5"])["available_attempts"])
+        later = refuse(view, "c4d5")
+        later["move_number"] += 2
+        later["referee_turns"][-1]["black"] = view["referee_turns"][0]["black"]
+        self.assertIn("e4d5", context(later)["available_attempts"])
+        self.assertNotIn("confirmed_empty_squares_this_turn", context(later))
+
+    def test_black_promotion_capture_rejection_excludes_all_pawns_on_that_target(self):
+        view = paired_pawns()
+        view.update(
+            your_fen="7k/8/8/8/8/8/2p1p3/8 b - - 0 1", your_color="black", turn="black", move_number=4,
+            allowed_moves=["c2d1q", "e2d1q", "e2d1b", "e2e1q", "h8h7"],
+        )
+        row = view["referee_turns"][-1]
+        row["white"] = view["referee_turns"][0]["black"]
+        row["black"] = [{"actor": "self", "kind": "illegal_move", "move_uci": "c2d1q"}]
+        retry = context(view)
+        self.assertEqual(retry["confirmed_empty_squares_this_turn"], ["d1"])
+        self.assertCountEqual(retry["available_attempts"], ["e2e1q", "h8h7"])
+
+    def test_recheck_planned_backups_after_a_public_capture_refusal(self):
+        view = paired_pawns()
+        api = FakeAPI([view, refuse(view, "c4d5")], [
+            {"move_done": False, "announcement": "ILLEGAL_MOVE"}, {"move_done": True},
+        ])
+        provider = FakeProvider({"attempts": ["c4d5", "e4d5", "e4f5"], "rationale": "", "hypotheses": []})
+        with TemporaryDirectory() as folder:
+            player = Player({**GAME, "rule_variant": "berkeley"}, api, MemoryStore(Path(folder) / "db"), provider,
+                            now=lambda: 100)
+            player.play(view, 100, threading.Event())
+        self.assertEqual(len(provider.requests), 1)
+        self.assertEqual([call[2]["uci"] for call in api.calls if call[0] == "POST"], ["c4d5", "e4f5"])
+
     def test_propose_conditional_captures_then_recheck_the_blocked_path_in_all_variants(self):
         for variant in SUPPORTED_VARIANTS:
             with self.subTest(variant=variant):
