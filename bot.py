@@ -17,7 +17,7 @@ from sqlite3 import OperationalError
 import requests
 
 from clock_policy import MIN_PLAY_REQUEST_SECONDS, reasoning_for
-from endgame import KingPlan, king_plan
+from endgame import KingPlan, king_plan, last_checker_capture
 from memory import MemoryStore
 from play import (
     MODEL_SUBMISSION_RESERVE_SECONDS, PLAN_SCHEMA, TurnBudget, checker_capture_probe, clock_seconds,
@@ -212,13 +212,17 @@ class Player:
             rationale = ""
             reasoning = None
             # Leave time for a submission and refresh before asking for a plan.
-            # Recheck the original deadline after each private refusal.
+            # Recheck the original deadline after each refusal.
             needs_plan = not ranked and not single_mate and self.model_calls < 2
             probe = None
             if needs_plan and self.model_calls == 0 and (
                 model_seconds > MIN_PLAY_REQUEST_SECONDS + MODEL_SUBMISSION_RESERVE_SECONDS
             ):
-                probe = checker_capture_probe(state, candidates)
+                # Limit a public probe to the first attempt on a fresh turn.
+                if not rejected:
+                    probe = last_checker_capture(state, candidates)
+                if not probe:
+                    probe = checker_capture_probe(state, candidates)
             if needs_plan and not probe and model_seconds > MIN_PLAY_REQUEST_SECONDS:
                 try:
                     timings = self.memory.model_timings(self.provider.model)

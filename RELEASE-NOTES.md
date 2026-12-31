@@ -1,5 +1,15 @@
 # Release notes
 
+## 1.9.0 — Check captures before entering a lone king ending
+
+- When in check against a king and one other piece, test possible captures
+  against the announced check and each compatible enemy king location.
+  Try one move before requesting a plan if every legal outcome takes the
+  checker, avoids stalemate and preserves a rook or queen through the reply.
+- Use only the first attempt on a fresh turn with more than nine seconds
+  left for planning. Refusals can be public outside Wild 16. Keep the
+  original deadline and request cap. Skip RAND and CrazyKrieg.
+
 ## 1.8.0 — Probe for the checking piece in Wild 16 endings
 
 - After a rank or file check without a capture, try adjacent king steps

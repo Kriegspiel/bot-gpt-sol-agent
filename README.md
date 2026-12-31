@@ -49,6 +49,20 @@ decides whether any capture works. A refused promotion also rules out the
 other promotion pieces on the same route. These deductions expire when
 the turn ends.
 
+When the opponent has a king and one other piece, a single check identifies
+that piece as the checker. If the runner has a rook or queen, it tests the
+offered attempts against all placements consistent with its own pieces and
+the check direction. It can try one move before requesting a plan when
+every legal outcome captures the checker, avoids immediate stalemate and
+keeps at least one rook or queen safe through the reply. It can miss good
+moves because it allows extra locations that older evidence could rule out.
+
+This search only runs before the first attempt with more than nine seconds
+left for planning. A refusal is public outside Wild 16. The runner refreshes
+the position and keeps the original deadline and request limit. Wild 16
+can still use its private probes described above. RAND and CrazyKrieg skip
+the search because of their stalemate and reserve rules.
+
 When public material leaves the opponent with only a king, the runner tracks
 possible king squares from its own board, checks, captures and confirmed
 refusals. Each quiet reply moves those possibilities one king step. After a
