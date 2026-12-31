@@ -20,8 +20,9 @@ from clock_policy import MIN_PLAY_REQUEST_SECONDS, reasoning_for
 from endgame import KingPlan, king_plan
 from memory import MemoryStore
 from play import (
-    PLAN_SCHEMA, TurnBudget, clock_seconds, fallback_rank, full_move_number, lesson_query,
-    model_context, ongoing_rejections, parse_plan, play_instructions, project, turn_key,
+    MODEL_SUBMISSION_RESERVE_SECONDS, PLAN_SCHEMA, TurnBudget, checker_capture_probe, clock_seconds,
+    fallback_rank, full_move_number, lesson_query, model_context, ongoing_rejections, parse_plan,
+    play_instructions, project, turn_key,
 )
 from provider import ModelUnavailable, Provider
 from provider_budget import MonthlyBudgetLedger
@@ -210,7 +211,15 @@ class Player:
             model_seconds = budget.model_until - self.now()
             rationale = ""
             reasoning = None
-            if not ranked and not single_mate and model_seconds > MIN_PLAY_REQUEST_SECONDS and self.model_calls < 2:
+            # Leave time for a submission and refresh before asking for a plan.
+            # Recheck the original deadline after each private refusal.
+            needs_plan = not ranked and not single_mate and self.model_calls < 2
+            probe = None
+            if needs_plan and self.model_calls == 0 and (
+                model_seconds > MIN_PLAY_REQUEST_SECONDS + MODEL_SUBMISSION_RESERVE_SECONDS
+            ):
+                probe = checker_capture_probe(state, candidates)
+            if needs_plan and not probe and model_seconds > MIN_PLAY_REQUEST_SECONDS:
                 try:
                     timings = self.memory.model_timings(self.provider.model)
                 except SQLiteError:
@@ -259,7 +268,7 @@ class Player:
                     if ranked:
                         self.beliefs = beliefs
 
-            action = (ranked or candidates)[0]
+            action = probe or (ranked or candidates)[0]
             remaining = min(budget.act_until - self.now(), clock_seconds(state, sampled_at, self.now()))
             if remaining <= 0 or stop.is_set():
                 return
@@ -272,6 +281,8 @@ class Player:
                 decision["reason"] = "planned_alternative"
             elif single_mate:
                 decision["reason"] = "mate_in_all_king_positions"
+            elif probe:
+                decision["reason"] = "checker_capture_probe"
             self.memory.record_attempt(
                 self.game_id, turn_key=journal_key, action=action, answer=None, decision=decision,
             )
