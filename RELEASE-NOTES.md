@@ -1,5 +1,16 @@
 # Release notes
 
+## 1.5.0 — Lone king endings
+
+- Track possible king squares across turns using only public material and
+  the player’s own scoresheet and board. Include lone king conversion in
+  existing lesson searches.
+- Check for mate and stalemate across those possibilities. Share a safer
+  shortlist between the model and fallback, and play a unique certain mate
+  locally. Keep the regular policy for RAND and CrazyKrieg.
+- Install `chess==1.11.2` from the updated requirements. Existing memory
+  storage, lesson checkpoints and model budgets are unchanged.
+
 ## 1.4.0 — Plan replies to referee refusals
 
 - Recheck the model’s ranked backups against the fresh player view after

@@ -17,6 +17,7 @@ from sqlite3 import OperationalError
 import requests
 
 from clock_policy import MIN_PLAY_REQUEST_SECONDS, reasoning_for
+from endgame import KingPlan, king_plan
 from memory import MemoryStore
 from play import (
     PLAN_SCHEMA, TurnBudget, clock_seconds, fallback_rank, full_move_number, lesson_query,
@@ -128,6 +129,7 @@ class Player:
         self.provider = provider
         self.now = now
         self.beliefs: list[str] = []
+        self.king_plan: KingPlan | None = None
         self.current_turn = None
         self.budget = None
         self.model_calls = 0
@@ -179,6 +181,16 @@ class Player:
             self.game_code, checkpoint, len(self.lessons), source,
         )
 
+    def candidates(self, state: dict, rejected: set[str]) -> list[str]:
+        attempts = fallback_rank(state, rejected)
+        if self.budget.act_until - self.now() < 0.5:
+            self.king_plan = None
+            return attempts
+        # Only referee refusals constrain the king. Unconfirmed journal
+        # intents prevent duplicate submissions but provide no board evidence.
+        self.king_plan = king_plan(state, attempts, ongoing_rejections(state), self.king_plan)
+        return self.king_plan.attempts if self.king_plan else attempts
+
     def play(self, state: dict, sampled_at: float, stop: threading.Event) -> None:
         expected = turn_key(state)
         if self.current_turn != expected:
@@ -199,16 +211,17 @@ class Player:
         ranked = []
         while not stop.is_set() and turn_key(state) == expected:
             rejected.update(ongoing_rejections(state))
-            candidates = fallback_rank(state, rejected)
+            candidates = self.candidates(state, rejected)
             if not candidates:
                 return
 
             # A continuation is valid only among the newly permitted replies.
             ranked = [attempt for attempt in ranked if attempt in candidates]
+            single_mate = self.king_plan and self.king_plan.single_mate
             model_seconds = budget.model_until - self.now()
             rationale = ""
             reasoning = None
-            if not ranked and model_seconds > MIN_PLAY_REQUEST_SECONDS and self.model_calls < 2:
+            if not ranked and not single_mate and model_seconds > MIN_PLAY_REQUEST_SECONDS and self.model_calls < 2:
                 try:
                     timings = self.memory.model_timings(self.provider.model)
                 except SQLiteError:
@@ -222,6 +235,8 @@ class Player:
                     state, attempts=candidates, beliefs=self.beliefs,
                     lessons=self.lessons, opponent=self.opponent, budget_seconds=model_seconds,
                 )
+                if self.king_plan:
+                    context["opponent_king_hypotheses"] = self.king_plan.hint()
                 future = self.provider.start(
                     purpose="play", game_id=self.game_id, instructions=self.instructions,
                     context=context, schema=PLAN_SCHEMA, deadline=budget.model_until,
@@ -248,7 +263,7 @@ class Player:
                     ):
                         ranked = []
                     rejected.update(ongoing_rejections(state))
-                    candidates = fallback_rank(state, rejected)
+                    candidates = self.candidates(state, rejected)
                     if not candidates:
                         return
                     ranked = [attempt for attempt in ranked if attempt in candidates]
@@ -266,6 +281,8 @@ class Player:
                 decision.update(reasoning_effort=reasoning[0], budget_seconds=round(model_seconds, 2))
             elif ranked:
                 decision["reason"] = "planned_alternative"
+            elif single_mate:
+                decision["reason"] = "mate_in_all_king_positions"
             self.memory.record_attempt(
                 self.game_id, turn_key=journal_key, action=action, answer=None, decision=decision,
             )
