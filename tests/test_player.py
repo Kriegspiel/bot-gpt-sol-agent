@@ -42,6 +42,16 @@ def completed_future(value):
     return future
 
 
+def refused(live, action, *, private=False):
+    turn = live["referee_turns"][-1]
+    entry = {"actor": "self", "kind": "illegal_move", "message": "Illegal move", "move_uci": action}
+    return {
+        **live, "ply_count": live["ply_count"] + (0 if private else 1),
+        "allowed_moves": [move for move in live["allowed_moves"] if move != action],
+        "referee_turns": [{**turn, "white": [*turn["white"], entry]}],
+    }
+
+
 class FakeProvider:
     model = "gpt-6.2-sol"
 
@@ -276,6 +286,71 @@ class PlayerTests(unittest.TestCase):
         self.assertEqual(prompt["opponent"], {"username": "rival", "role": "user", "elo": 1800})
         self.assertNotIn("opponent_id", prompt)
         self.assertNotIn("e7e6", str(prompt))
+
+    def test_validated_alternatives_survive_public_and_private_refusals(self):
+        for variant in ("berkeley", "wild16"):
+            with self.subTest(variant=variant):
+                game = {**GAME, "game_id": variant, "rule_variant": variant}
+                live = state(remaining=1000, actions=("d2d4", "e2e4", "d2d3", "e2e3"), ask=False)
+                first = refused(live, "d2d3", private=variant == "wild16")
+                first["allowed_moves"].remove("e2e3")
+                second = refused(first, "e2e4", private=variant == "wild16")
+                provider = FakeProvider({
+                    "attempts": ["d2d3", "e2e3", "e2e4", "d2d4"], "hypotheses": [], "rationale": "Probe.",
+                })
+                refusal = {"move_done": False, "announcement": "ILLEGAL_MOVE"}
+                api = FakeAPI([live, first, second], [refusal, refusal, {"move_done": True}])
+                player = Player(game, api, self.memory, provider, now=lambda: 100)
+                player.play(project(live, "white", variant), 100, threading.Event())
+                self.assertEqual(len(provider.requests), 1)
+                self.assertEqual([c[2]["uci"] for c in api.calls if c[0] == "POST"], ["d2d3", "e2e4", "d2d4"])
+                journal = self.memory.review_context(game["game_id"])
+                choices = [item["decision"] for item in journal if "action" in item]
+                self.assertEqual([choice["source"] for choice in choices], ["model"] * 3)
+                self.assertEqual([choice["reason"] for choice in choices[1:]], ["planned_alternative"] * 2)
+                self.assertEqual(choices[1]["rationale"], "")
+
+    def test_replan_after_unexpected_referee_change_stays_on_original_deadline(self):
+        live = state(remaining=1000, actions=("d2d4", "e2e4", "d2d3"), ask=False)
+        changed = refused(live, "d2d3")
+        changed["ply_count"] += 1
+        provider = FakeProvider(
+            {"attempts": ["d2d3", "d2d4"], "hypotheses": [], "rationale": ""},
+            {"attempts": ["e2e4"], "hypotheses": [], "rationale": ""},
+        )
+        api = FakeAPI([live, changed, changed], [
+            {"move_done": False, "announcement": "ILLEGAL_MOVE"}, {"move_done": True},
+        ])
+        self.create(provider, api).play(project(live, "white"), 100, threading.Event())
+        first, second = provider.requests
+        self.assertEqual(first["deadline"], second["deadline"])
+        self.assertNotIn("d2d3", second["context"]["available_attempts"])
+        self.assertEqual(api.calls[-1][2], {"uci": "e2e4"})
+
+    def test_private_refusal_during_inference_invalidates_hypotheses_and_plan(self):
+        game = {**GAME, "rule_variant": "wild16"}
+        live = state(remaining=1000, actions=("d2d4", "e2e4", "d2d3"), ask=False)
+        changed = refused(live, "d2d3", private=True)
+        api = FakeAPI([changed], [{"move_done": True}])
+        provider = FakeProvider({"attempts": ["e2e4"], "hypotheses": ["stale"], "rationale": ""})
+        player = Player(game, api, self.memory, provider, now=lambda: 100)
+        player.play(project(live, "white", "wild16"), 100, threading.Event())
+        self.assertEqual(player.beliefs, [])
+        self.assertEqual(api.calls[-1][2], {"uci": "d2d4"})
+
+    def test_question_discards_even_a_still_permitted_backup(self):
+        live = state(remaining=1000)
+        after = {**state(remaining=995, ask=False), "ply_count": live["ply_count"] + 1}
+        provider = FakeProvider(
+            {"attempts": ["ask_any", "d2d4"], "hypotheses": [], "rationale": ""},
+            {"attempts": ["e2e4"], "hypotheses": [], "rationale": ""},
+        )
+        api = FakeAPI([live, after, after], [
+            {"move_done": False, "has_any": False, "announcement": "NO_ANY"}, {"move_done": True},
+        ])
+        self.create(provider, api).play(project(live, "white"), 100, threading.Event())
+        self.assertEqual(len(provider.requests), 2)
+        self.assertEqual(api.calls[-1][2], {"uci": "e2e4"})
 
     def test_model_stall_falls_back(self):
         class StalledFuture(Future):
