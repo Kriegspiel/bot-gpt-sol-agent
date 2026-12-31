@@ -1,5 +1,15 @@
 # Release notes
 
+## 1.12.0 — Bring endgame advice into the next plan
+
+- Check the saved lessons when public captures take the board down to
+  12 pieces or fewer between regular searches. Add a missing general
+  endgame lesson from the same ruleset if one qualifies. Keep the top
+  three eligible general lessons and both eligible opponent lessons.
+- Save this selection locally for restarts and keep the next scheduled
+  search in place. Skip the extra check in CrazyKrieg and on a short
+  clock. No extra model requests or database migration are required.
+
 ## 1.11.0 — Protect major pieces against a lone king
 
 - When all tracked king locations fit in one 3×3 area, screen moves that

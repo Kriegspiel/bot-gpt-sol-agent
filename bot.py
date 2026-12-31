@@ -21,7 +21,7 @@ from endgame import KingPlan, king_plan, last_checker_capture, mating_followups
 from memory import MemoryStore
 from play import (
     MODEL_SUBMISSION_RESERVE_SECONDS, PLAN_SCHEMA, TurnBudget, checker_capture_probe, clock_seconds,
-    fallback_rank, full_move_number, lesson_query, model_context, ongoing_rejections, parse_plan,
+    fallback_rank, lesson_checkpoint, lesson_query, model_context, ongoing_rejections, parse_plan,
     play_instructions, project, turn_key,
 )
 from provider import ModelUnavailable, Provider
@@ -143,6 +143,9 @@ class Player:
             saved = self.memory.saved_lesson_selection(self.game_id, checkpoint)
             if saved is not None:
                 self.lessons, source = saved, "saved"
+            elif checkpoint % LESSON_REFRESH_INTERVAL:
+                self.lessons = self.memory.refresh_lessons(self.game_id, checkpoint, endgame=True)
+                source = "endgame"
             else:
                 vector = None
                 now = self.now()
@@ -201,9 +204,11 @@ class Player:
                 state, sampled_at, self.turn_started, opponent_role=self.opponent.get("role"),
             )
             self.model_calls = 0
-            completed_moves = full_move_number(state) - 1
-            checkpoint = completed_moves - completed_moves % LESSON_REFRESH_INTERVAL
-            if checkpoint > self.lesson_refresh_move and not stop.is_set():
+            checkpoint = lesson_checkpoint(state, LESSON_REFRESH_INTERVAL)
+            regular = checkpoint % LESSON_REFRESH_INTERVAL == 0
+            # Allow for two 250 ms SQLite waits before an optional refresh.
+            time_for_advice = self.budget.model_until - self.now() > MIN_PLAY_REQUEST_SECONDS + 0.5
+            if checkpoint > self.lesson_refresh_move and (regular or time_for_advice) and not stop.is_set():
                 self.refresh_lessons(state, checkpoint)
         budget = self.budget
         journal_key = f"{self.color}:{state['move_number']}"

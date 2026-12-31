@@ -15,7 +15,8 @@ from typing import Any, Iterator
 from clock_policy import REASONING_EFFORTS, reasoning_expectations
 from provider import EMBEDDING_DIMENSIONS, EMBEDDING_MODEL
 
-_MAX_ADVICE = 6
+_GENERAL_LIMIT = 4
+_MAX_ADVICE = _GENERAL_LIMIT + 2
 _EMBEDDING_VECTOR = Struct(f"<{EMBEDDING_DIMENSIONS}f")
 _LESSON_REFRESH_TIMEOUT_SECONDS = 0.25
 _CHECK_INTERVAL = 120
@@ -261,7 +262,7 @@ class MemoryStore:
         model = EMBEDDING_MODEL if query_vector is not None else None
         # Keep room for general play even when there is lots of head-to-head evidence.
         notes = []
-        targets = [(opponent_key, 2), (None, 4)] if opponent_key else [(None, 4)]
+        targets = [(opponent_key, 2), (None, _GENERAL_LIMIT)] if opponent_key else [(None, _GENERAL_LIMIT)]
         for key, limit in targets:
             notes.extend(
                 db.execute(
@@ -324,8 +325,38 @@ class MemoryStore:
         with self._connect(timeout=_LESSON_REFRESH_TIMEOUT_SECONDS) as db:
             return self._saved_lesson_selection(db, game_id, completed_moves)
 
+    def _endgame_selection(self, db: sqlite3.Connection, game_id: str, game: sqlite3.Row) -> list[dict]:
+        """Retain ranked advice and fill at most one missing general endgame slot."""
+        previous = self._saved_lesson_selection(db, game_id, 0)
+        if previous is None:
+            previous = json.loads(game["snapshot"])
+        # Recheck approval and scope before carrying forward a ranked slot.
+        notes = [
+            note for note in previous
+            if db.execute(
+                """SELECT 1 FROM lessons WHERE id = ? AND status = 'approved'
+                   AND variant = ? AND opponent_key IS ?""",
+                (note["id"], game["variant"], game["opponent_key"] if note["scope"] == "opponent" else None),
+            ).fetchone()
+        ]
+        general = [i for i, note in enumerate(notes) if note["scope"] == "general"]
+        if any(notes[i]["phase"] == "endgame" for i in general):
+            return notes
+        candidate = db.execute(
+            """SELECT id, 'general' AS scope, phase, observation, adjustment, confidence
+               FROM lessons WHERE variant = ? AND status = 'approved' AND opponent_key IS NULL
+                 AND phase = 'endgame' AND confidence IN ('high', 'medium')
+               ORDER BY (confidence = 'high') DESC, id DESC LIMIT 1""",
+            (game["variant"],),
+        ).fetchone()
+        if candidate is not None:
+            if len(general) == _GENERAL_LIMIT:
+                notes.pop(general[-1])
+            notes.append(dict(candidate))
+        return notes
+
     def refresh_lessons(
-        self, game_id: str, completed_moves: int, *, query_vector: list[float] | None = None,
+        self, game_id: str, completed_moves: int, *, query_vector: list[float] | None = None, endgame: bool = False,
     ) -> list[dict]:
         """Save one selection per checkpoint and reuse it after a restart."""
         with self._connect(timeout=_LESSON_REFRESH_TIMEOUT_SECONDS) as db:
@@ -333,10 +364,15 @@ class MemoryStore:
             previous = self._saved_lesson_selection(db, game_id, completed_moves)
             if previous is not None:
                 return previous
-            game = db.execute("SELECT variant, opponent_key FROM games WHERE game_id = ?", (game_id,)).fetchone()
+            game = db.execute(
+                "SELECT variant, opponent_key, snapshot FROM games WHERE game_id = ?", (game_id,),
+            ).fetchone()
             advice = []
             if self._learning_enabled(db) and self.use_memory:
-                advice = self._snapshot(db, game["variant"], game["opponent_key"], query_vector)
+                if endgame:
+                    advice = self._endgame_selection(db, game_id, game)
+                else:
+                    advice = self._snapshot(db, game["variant"], game["opponent_key"], query_vector)
             db.execute(
                 "INSERT INTO lesson_refreshes(game_id, completed_moves, snapshot) VALUES (?, ?, ?)",
                 (game_id, completed_moves, _json(advice)),

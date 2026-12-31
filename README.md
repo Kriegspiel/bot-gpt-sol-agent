@@ -148,6 +148,20 @@ an embedding or time. Live search allows up to 1.5 seconds for the embedding
 request while leaving time for reasoning and submission. Embeddings use the
 same shared OpenAI ledger as play and review.
 
+When a capture leaves at most 12 pieces on the board between searches,
+the worker checks for general endgame advice in the saved selection. If
+none is present, it can add one approved general endgame lesson from the
+same ruleset. It prefers high confidence, then medium, breaking ties by
+recency. At capacity it replaces only the last general lesson. It keeps
+eligible opponent lessons and the order of all other eligible advice.
+
+This extra selection uses public captures and local storage. It requires
+time for planning plus half a second for database access. It never requests
+an embedding. The next search stays on its usual ten-move schedule.
+CrazyKrieg skips this check because drops can increase the piece count.
+The worker logs a new local selection as `source=endgame`. The last saved
+`lesson_refresh_move` can therefore fall between scheduled searches.
+
 The worker saves each selection in SQLite and resumes it after a restart.
 An operator can pause learning or revoke a lesson, which affects the next
 selection. Keep the SQLite database private. It contains player-visible
