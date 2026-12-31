@@ -15,6 +15,20 @@ runner budgets from the server clock and can submit a locally ranked attempt
 when inference is slow or unavailable. It rechecks the state after a model request, re-ranks
 after every referee answer and journals submission intents before posting them.
 
+The model can rank up to eight attempts for a turn. Each backup assumes the
+earlier choices were refused. The runner verifies each refusal against the
+refreshed scoresheet and checks that the next choice is still available.
+Wild 16 records refusals on the mover’s scoresheet without advancing the
+public attempt count. A pawn question, unexpected change or restart clears
+the pending plan. A second model call can replan within the same deadline.
+The journal marks reused choices as `planned_alternative`.
+
+When the opponent’s last move gave check, the runner shortlists king escapes,
+possible captures of the checker and blocks along the announced line. The
+model and local fallback use this same list. The referee still decides which
+attempts succeed. If no attempt matches the geometry, the runner falls back
+to the remaining available actions.
+
 Live decisions budget from the remaining clock and a historical 75th-percentile
 checkmate horizon based on public board material, the opponent's role, and the
 drop variant. The agent protects a clock reserve and can spend more of a large

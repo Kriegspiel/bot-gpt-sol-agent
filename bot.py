@@ -98,6 +98,18 @@ def ongoing_rejections(state: dict) -> set[str]:
     }
 
 
+def confirmed_refusal(before: dict, after: dict, action: str, answer: dict) -> bool:
+    """Keep a plan only across its own refusal, including private Wild 16 replies."""
+    public_delta = 0 if before["rule_variant"] == "wild16" else 1
+    return (
+        action != "ask_any" and answer.get("announcement") == "ILLEGAL_MOVE"
+        and answer.get("move_done") is False
+        and after["ply_count"] == before["ply_count"] + public_delta
+        and after["your_fen"] == before["your_fen"]
+        and ongoing_rejections(after) == ongoing_rejections(before) | {action}
+    )
+
+
 class Player:
     def __init__(
         self, game: dict, api: GameAPI, memory: MemoryStore, provider: Provider,
@@ -182,17 +194,21 @@ class Player:
                 self.refresh_lessons(state, checkpoint)
         budget = self.budget
         journal_key = f"{self.color}:{state['move_number']}"
-        rejected = self.memory.tried_actions(self.game_id, journal_key) | ongoing_rejections(state)
+        rejected = self.memory.tried_actions(self.game_id, journal_key)
         self.memory.record_observation(self.game_id, state)
+        ranked = []
         while not stop.is_set() and turn_key(state) == expected:
+            rejected.update(ongoing_rejections(state))
             candidates = fallback_rank(state, rejected)
             if not candidates:
                 return
 
+            # A continuation is valid only among the newly permitted replies.
+            ranked = [attempt for attempt in ranked if attempt in candidates]
             model_seconds = budget.model_until - self.now()
-            ranked, rationale = [], ""
+            rationale = ""
             reasoning = None
-            if model_seconds > MIN_PLAY_REQUEST_SECONDS and self.model_calls < 2:
+            if not ranked and model_seconds > MIN_PLAY_REQUEST_SECONDS and self.model_calls < 2:
                 try:
                     timings = self.memory.model_timings(self.provider.model)
                 except SQLiteError:
@@ -216,25 +232,29 @@ class Player:
                     try:
                         plan = future.result(timeout=max(0, budget.model_until - self.now()))
                         ranked, beliefs, rationale = parse_plan(plan, candidates)
-                        if ranked:
-                            self.beliefs = beliefs
                     except (TimeoutError, OSError, RuntimeError, ValueError, requests.RequestException):
                         LOG.info("play fallback game=%s cause=model_unavailable_or_deadline", self.game_code)
                     # The game may have ended or another attempt may have restricted this turn.
                     seconds = budget.act_until - self.now()
                     if seconds <= 0:
                         return
-                    last_referee_index = state["ply_count"]
+                    before = state
                     state, sampled_at = self.poll(timeout=min(1.5, seconds))
                     if state["state"] != "active" or turn_key(state) != expected:
                         return
-                    if state["ply_count"] != last_referee_index:
+                    if (
+                        state["ply_count"] != before["ply_count"] or state["your_fen"] != before["your_fen"]
+                        or ongoing_rejections(state) != ongoing_rejections(before)
+                    ):
                         ranked = []
-                    candidates = fallback_rank(state, rejected | ongoing_rejections(state))
+                    rejected.update(ongoing_rejections(state))
+                    candidates = fallback_rank(state, rejected)
                     if not candidates:
                         return
+                    ranked = [attempt for attempt in ranked if attempt in candidates]
+                    if ranked:
+                        self.beliefs = beliefs
 
-            ranked = [attempt for attempt in ranked if attempt in candidates]
             action = (ranked or candidates)[0]
             remaining = min(budget.act_until - self.now(), clock_seconds(state, sampled_at, self.now()))
             if remaining <= 0 or stop.is_set():
@@ -244,6 +264,8 @@ class Player:
             decision = {"source": source, "rationale": rationale if ranked else ""}
             if ranked and reasoning is not None:
                 decision.update(reasoning_effort=reasoning[0], budget_seconds=round(model_seconds, 2))
+            elif ranked:
+                decision["reason"] = "planned_alternative"
             self.memory.record_attempt(
                 self.game_id, turn_key=journal_key, action=action, answer=None, decision=decision,
             )
@@ -272,9 +294,12 @@ class Player:
             seconds = budget.act_until - self.now()
             if seconds <= 0:
                 return
+            before = state
             state, sampled_at = self.poll(timeout=min(1.5, seconds))
             if state["state"] != "active" or turn_key(state) != expected:
                 return
+            if not confirmed_refusal(before, state, action, answer):
+                ranked = []
             self.memory.record_observation(self.game_id, state)
 
     def run(self, stop: threading.Event) -> None:

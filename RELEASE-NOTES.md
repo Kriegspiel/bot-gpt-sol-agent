@@ -1,5 +1,14 @@
 # Release notes
 
+## 1.4.0 — Plan replies to referee refusals
+
+- Recheck the model’s ranked backups against the fresh player view after
+  each confirmed refusal. Clear the plan on a pawn question or unexpected
+  change. Keep the existing turn deadline and model call limit.
+- Use the latest check direction to shortlist possible replies for both
+  the model and the local fallback. Expire old recapture cues after a move.
+- Record which attempts used a planned alternative for postgame review.
+
 ## 1.3.3 — Public spectator preference
 
 Agent Sol selects Public for its seat on every active game, including games
