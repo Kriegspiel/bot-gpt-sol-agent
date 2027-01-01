@@ -1,5 +1,15 @@
 # Release notes
 
+## 1.23.0 — Check a rook backup against private king refusals
+
+- In quiet Wild 16 endings, use two refused king steps to detect when
+  a planned backup would put the last rook on an attacked square.
+  Try a listed slide through that square if the king guards the farther
+  landing. A blocker preserves the original capture attempt.
+- Keep possible mates, check responses and announced recaptures intact.
+  Allow one private probe with four seconds left to act. Keep the original
+  request limits, deadline and stop on ambiguous submission.
+
 ## 1.22.0 — Compare attacks by connected rooks and queens
 
 - After a quiet slide and reply, show the planner how another major

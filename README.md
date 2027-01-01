@@ -145,6 +145,22 @@ refusal restores the order of the remaining attempts. An uncertain
 submission ends the attempt loop. This preference can miss an unannounced
 capture, and proximity to the king does not guarantee a legal recapture.
 
+In a quiet Wild 16 ending with just our king and rook against two or
+three pieces, the runner also checks cached backups after private
+refusals. Suppose the rook is diagonally beside the king and the
+referee refused both king steps to the other corners of that square.
+Both destinations are attacked. If the next backup puts the rook on
+one of them, the runner can try sliding one square farther, still beside
+its king. A blocker on the attacked square would refuse the longer
+slide and leave the original capture next in the plan.
+
+This local `guarded_rook_probe` must be available in the refreshed
+position. It runs at most once, with at least four seconds to act.
+The runner skips edge kings, possible mating backups, earlier rook
+attempts, uncertain journal entries and destinations the king already
+tried. The probe can cost an extra private refusal or allow a hidden
+mating reply. An uncertain submission ends the attempt loop.
+
 When the opponent has a king and one other piece, a single check identifies
 that piece as the checker. If the runner has a rook or queen, it tests the
 offered attempts against all placements consistent with its own pieces and
