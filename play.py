@@ -344,6 +344,57 @@ def pawn_push_targets(state: dict, moves: list[str] | set[str]) -> dict[str, str
     return _pawn_targets(state, moves)[0]
 
 
+def repeated_pawn_pushes(state: dict, pushes: dict[str, str]) -> dict[str, list[int]]:
+    """Earlier Berkeley refusals are a reason to reconsider a push, never proof of occupancy."""
+    if (
+        state["rule_variant"] != "berkeley" or not pushes or bare_king_ending(state)
+        or last_opponent_move(state) != "Opponent move — Move complete" or ongoing_rejections(state)
+    ):
+        return {}
+    prior = {a: [] for a in pushes if len(a) == 4}
+    if not prior:
+        return {}
+    current = full_move_number(state)
+    for row in state["referee_turns"][-11:]:
+        turn = row["turn"]
+        if not 0 < current - turn <= 10:
+            continue
+        for item in row[state["your_color"]]:
+            if item.get("actor") != "self":
+                continue
+            action = item.get("move_uci") or ""
+            if item.get("kind") == "illegal_move" and action in prior:
+                if turn not in prior[action]:
+                    prior[action].append(turn)
+            elif item.get("kind") in {"move", "capture"}:
+                if not MOVE_ATTEMPT.fullmatch(action):
+                    return {}
+                origin, target = chess.parse_square(action[:2]), chess.parse_square(action[2:4])
+                crossed = chess.between(origin, target) | chess.BB_SQUARES[origin] | chess.BB_SQUARES[target]
+                for push, turns in prior.items():
+                    if turns and (
+                        push[:2] in (action[:2], action[2:4])
+                        or crossed & chess.BB_SQUARES[chess.parse_square(push[2:])]
+                    ):
+                        turns.clear()
+    return {a: turns for a, turns in prior.items() if len(turns) >= 2}
+
+
+def pawn_capture_alternative(state: dict, plan: list[str]) -> str | None:
+    """Only swap adjacent alternatives that cannot both work on the same board."""
+    if state["rule_variant"] != "berkeley" or len(plan) < 2:
+        return None
+    push, capture = plan[:2]
+    if len(push) != 4 or push[2:] != capture[2:] or any(a not in state["allowed_moves"] for a in plan[:2]):
+        return None
+    # Both routes must be free of possible pins. _pawn_targets also
+    # excludes en passant ranks, where a capture can land on an empty square.
+    pushes, captures = _pawn_targets(state, [push, capture])
+    if push in pushes and pushes[push] in captures and push in repeated_pawn_pushes(state, pushes):
+        return capture
+    return None
+
+
 def _piece_refusals(state: dict, refused: set[str]) -> tuple[dict[str, int], dict[str, int], set[str]]:
     """Return pin lines, refused paths by origin, and known occupied squares."""
     if not refused:
@@ -537,7 +588,14 @@ def model_context(
     if piece_blockers:
         context["confirmed_slider_blockers"] = sorted(piece_blockers)
     contingencies = {}
-    for push, square in pawn_push_targets(state, attempts).items():
+    pushes = pawn_push_targets(state, attempts)
+    if repeated := repeated_pawn_pushes(state, pushes):
+        context["recent_pawn_refusals"] = {
+            "turns": repeated,
+            "note": "Earlier refusals can reflect a pin or a blocker that moved. The opponent hears each"
+                    " refusal. Consider other moves, including a pawn capture there if listed.",
+        }
+    for push, square in pushes.items():
         if square in empty:
             continue
         captures = [
