@@ -112,11 +112,13 @@ class MajorGuardLoopTests(unittest.TestCase):
         return [c[2]["uci"] for c in self.api.calls if c[0] == "POST"]
 
     def test_private_refusal_restores_original_choice_without_another_request(self):
-        view = ending()
+        # After an adjacent move fails, a capture along the diagonal
+        # pin is still possible. An off-line rook slide could not work.
+        view = ending("8/8/8/3Q4/4K3/8/8/8", ["d5c6", "d5e5", "d5d4", "e4f4"])
         self.plan(view, view["allowed_moves"])
         self.api.answers.insert(0, {"move_done": False, "announcement": "ILLEGAL_MOVE"})
         self.api.states.append(refuse(view, "d5e5"))
-        self.assertEqual(self.play(view), ["d5e5", "d5d6"])
+        self.assertEqual(self.play(view), ["d5e5", "d5c6"])
         request, = self.provider.requests
         context = request["context"]
         self.assertCountEqual(context["last_major_support"]["moves"], ["d5e5", "d5d4"])
@@ -150,12 +152,20 @@ class MajorGuardLoopTests(unittest.TestCase):
         self.assertEqual(self.play(view), ["d5d6"])
 
     def test_prior_refusal_disables_both_hint_and_reordering(self):
-        view = refuse(ending(), "d5d4")
-        self.plan(view, ["d5d6", "d5d4", "d5e5"])
+        view = refuse(ending(), "e4f4")
+        self.plan(view, ["d5d6", "e4f4", "d5e5"])
         self.assertEqual(self.play(view), ["d5d6"])
         context = self.provider.requests[0]["context"]
         self.assertNotIn("last_major_support", context)
-        self.assertNotIn("d5d4", context["available_attempts"])
+        self.assertNotIn("e4f4", context["available_attempts"])
+
+    def test_guarded_rook_refusal_disproves_the_original_off_line_move(self):
+        view = ending()
+        self.plan(view, view["allowed_moves"])
+        self.api.answers.insert(0, {"move_done": False, "announcement": "ILLEGAL_MOVE"})
+        self.api.states.append(refuse(view, "d5e5"))
+        self.assertEqual(self.play(view), ["d5e5", "e4f4"])
+        self.assertEqual(len(self.provider.requests), 1)
 
     def test_uncertain_submission_stops_and_is_excluded_on_resumption(self):
         view = ending()

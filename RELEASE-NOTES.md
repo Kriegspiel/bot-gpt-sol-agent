@@ -1,5 +1,15 @@
 # Release notes
 
+## 1.15.0 — Check planned backups for pins and blocked paths
+
+- Outside check, use confirmed knight and sliding-piece refusals to
+  identify pins and rule out longer slides through a refused destination.
+  Preserve moves along a pin and possible captures of the pinning piece.
+- Recognize a blocker on the only intervening square when a pin cannot
+  explain a refused slide. Share confirmed pins and blockers with a
+  replan. Recheck the model's backups and local fallback in the existing
+  order. Keep the original deadline and request limits.
+
 ## 1.14.0 — Keep the last rook or queen protected in Wild 16
 
 - When each side has two pieces and the opponent replies quietly, show
