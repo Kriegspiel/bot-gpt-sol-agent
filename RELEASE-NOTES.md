@@ -1,5 +1,14 @@
 # Release notes
 
+## 1.17.0 — Compare attacks on a suspected pawn blocker
+
+- After a quiet reply in a small ending, show the planner when an
+  unsupported rook or queen would land on a previously refused pawn
+  push square. Include shorter attacks and the pieces guarding them.
+- Treat older refusals as uncertain and clear them when a friendly move
+  crosses or uses the square. Keep all choices, fallback order, request
+  limits and turn deadlines unchanged.
+
 ## 1.16.0 — Link review decisions to the original replay
 
 - Use a single timeline for full reviews when every decision matches the

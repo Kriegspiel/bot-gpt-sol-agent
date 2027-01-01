@@ -70,6 +70,19 @@ there. A replan receives `pinned_pieces_this_turn` and
 `confirmed_slider_blockers` when known. These checks use confirmed
 refusals from this turn and preserve the order of the remaining choices.
 
+With two or three opposing pieces left, the planner can also compare
+attacks on a square where a pawn push failed in the last ten scoresheet
+rows. A pin or a blocker that later moved could explain the refusal.
+An accepted move by Sol onto, off or through the square clears the hint.
+
+After a quiet reply, `blocker_pressure` pairs an unsupported rook or
+queen move with up to two shorter slides along the same line. Each slide
+has a visible defender on an adjacent square or a knight guarding it.
+The runner skips squares a pawn on the target could capture. A shorter
+move can miss a capture, invite a trade or allow mate, so the model
+chooses freely and fallback keeps its order. The comparison skips RAND,
+CrazyKrieg and turns with a prior attempt.
+
 After giving check without a capture and receiving a quiet reply, the
 runner can show the model up to three possible mating moves. It needs
 a rook or queen and an opponent with two or three pieces including the

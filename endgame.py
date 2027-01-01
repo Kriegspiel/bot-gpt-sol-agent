@@ -130,6 +130,84 @@ def _last_own_move(state: dict) -> dict:
     ), {})
 
 
+def _refused_pushes(state: dict, board: chess.Board) -> dict[int, str]:
+    """Recent one-step refusals by pawns still in place, never proof of occupancy."""
+    side = state["your_color"]
+    pushes = {}
+    for row in state["referee_turns"][-10:]:
+        if row["turn"] >= full_move_number(state):
+            continue
+        for entry in row[side]:
+            action = entry.get("move_uci") or ""
+            if entry.get("actor") != "self" or not MOVE_ATTEMPT.fullmatch(action):
+                continue
+            origin, target = chess.parse_square(action[:2]), chess.parse_square(action[2:4])
+            if entry.get("kind") == "illegal_move":
+                if (
+                    board.piece_type_at(origin) == chess.PAWN and not board.piece_at(target)
+                    and target - origin == (8 if board.turn else -8)
+                ):
+                    pushes[target] = action
+            elif pushes and entry.get("kind") in {"move", "capture"}:
+                # An accepted move onto, off or through the square supersedes the refusal.
+                crossed = chess.between(origin, target) | chess.BB_SQUARES[origin] | chess.BB_SQUARES[target]
+                for square in chess.scan_forward(crossed):
+                    pushes.pop(square, None)
+    return pushes
+
+
+def blocker_pressure(state: dict, attempts: list[str]) -> dict:
+    """Compare an unsupported probe with shorter slides that keep attacking the target."""
+    opponent = "black" if state["your_color"] == "white" else "white"
+    if (
+        state["rule_variant"] in {"rand", "crazykrieg"}
+        or state["material_summary"][opponent].get("pieces_remaining") not in (2, 3)
+        or last_opponent_move(state) != "Opponent move — Move complete"
+    ):
+        return {}
+    board = chess.Board(state["your_fen"])
+    if not board.pawns or not (board.rooks | board.queens) or board.occupied_co[not board.turn]:
+        return {}
+    pushes = _refused_pushes(state, board)
+    if not pushes:
+        return {}
+    comparisons = []
+    for action in attempts:
+        if action == "ask_any":
+            continue
+        move = chess.Move.from_uci(action)
+        origin, target = move.from_square, move.to_square
+        if target not in pushes or board.piece_type_at(origin) not in (chess.ROOK, chess.QUEEN):
+            continue
+        # Vacating the origin may uncover a supporting slider.
+        after = board.copy(stack=False)
+        after.remove_piece_at(origin)
+        if after.is_attacked_by(board.turn, target):
+            continue
+        stops = chess.between(origin, target) & ~chess.BB_PAWN_ATTACKS[not board.turn][target]
+        approaches = {}
+        for square in sorted(chess.scan_forward(stops), key=lambda sq: chess.square_distance(sq, target)):
+            slide = chess.Move(origin, square).uci()
+            # Only count guards whose line cannot be interrupted by an unseen piece.
+            guards = after.attackers_mask(board.turn, square) & (board.knights | chess.BB_KING_ATTACKS[square])
+            if slide in attempts and guards:
+                approaches[slide] = [chess.square_name(sq) for sq in chess.scan_forward(guards)]
+                if len(approaches) == 2:
+                    break
+        if approaches:
+            comparisons.append({"refused_push": pushes[target], "unsupported": action, "moves_and_guards": approaches})
+            if len(comparisons) == 2:
+                break
+    if not comparisons:
+        return {}
+    return {
+        "note": "An earlier refusal may reflect a pin or a blocker that moved. Even a checking capture "
+                "can lose the unguarded piece to the king. Weigh shorter attacks and their visible guards "
+                "against possible captures or mates. Hidden replies can still win material or mate.",
+        "comparisons": comparisons,
+    }
+
+
 def guarded_major_slides(state: dict, attempts: list[str]) -> list[str]:
     """Moves keeping our last rook or queen under king protection in a quiet ending."""
     if (
