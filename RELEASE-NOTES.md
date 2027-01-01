@@ -1,5 +1,14 @@
 # Release notes
 
+## 1.20.0 — Verify promotions against a lone king
+
+- Screen out bishop and knight promotions that immediately draw by
+  insufficient material when safer choices cover every tracked location.
+- If fallback favors a bishop, compare the queen on the same square.
+  Prefer the queen when it avoids stalemate and the king cannot always
+  take it. Show the planner the shared capture risk and reply counts.
+  Preserve viable underpromotions, verified mates and turn deadlines.
+
 ## 1.19.0 — Check whether a pawn blocks the king's last escape
 
 - After a noncapturing check and a quiet reply in a small ending, test
