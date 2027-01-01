@@ -17,11 +17,14 @@ class KingPlan:
     squares: frozenset[int]
     attempts: list[str]
     mate_in: int | None
+    promotion: dict | None = None
 
     def hint(self) -> dict:
         hint = {"possible_count": len(self.squares)}
         if len(self.squares) <= 10:
             hint["possible_squares"] = [chess.square_name(sq) for sq in sorted(self.squares)]
+        if self.promotion:
+            hint["promotion_comparison"] = self.promotion
         return hint
 
 
@@ -488,6 +491,7 @@ def king_plan(
         centers &= chess.BB_KING_ATTACKS[square] | chess.BB_SQUARES[square]
 
     scores = {}
+    queen_captures = {}
     safe_coverage = set()
     protected_alternative = False
     exposed = set()
@@ -496,20 +500,24 @@ def king_plan(
             continue  # There is no enemy unit a pawn can legally capture.
         move = chess.Move.from_uci(action)
         legal = set()
-        mates = draws = losses = mobility = 0
+        mates = draws = losses = mobility = taken = 0
         for square, position in positions.items():
             if not position.is_legal(move):
                 continue
             legal.add(square)
             position.push(move)
             replies = list(position.legal_moves)
-            if not replies:
+            if move.promotion in (chess.BISHOP, chess.KNIGHT) and position.is_insufficient_material():
+                draws += 1
+            elif not replies:
                 if position.is_check():
                     mates += 1
                 else:
                     draws += 1
             mobility += len(replies)
             losses += any(position.piece_type_at(reply.to_square) in (chess.QUEEN, chess.ROOK) for reply in replies)
+            if move.promotion == chess.QUEEN:
+                taken += any(reply.to_square == move.to_square for reply in replies)
             position.pop()
         if legal:
             if not draws:
@@ -519,10 +527,12 @@ def king_plan(
             if losses and not mates and not move.promotion:
                 exposed.add(action)
             scores[action] = (-draws, mates, -losses, len(legal), -mobility)
+            if move.promotion == chess.QUEEN:
+                queen_captures[action] = taken
     if not scores:
         return None
 
-    # A refusal is harmless. A legal stalemate is irreversible. Remove
+    # A refusal is harmless. An immediate draw is irreversible. Remove
     # risky moves only if safer moves cover every remaining possibility.
     ranked = sorted(scores, key=scores.get, reverse=True)
     if safe_coverage == positions.keys():
@@ -548,4 +558,22 @@ def king_plan(
                 continue
             if _common_finish(positions, chess.Move.from_uci(action), deadline, now):
                 return KingPlan(state["move_number"], squares, [action], 2)
+    # A promoted bishop is just as capturable as a queen on the same
+    # square, even though taking it does not count as a major loss.
+    # The queen covers every bishop line. Check for stalemate before
+    # using the extra control and keep the model's alternatives available.
+    first = ranked[0]
+    if len(first) == 5 and first.endswith("b"):
+        queen = first[:4] + "q"
+        if queen in ranked and not scores[queen][0] and queen_captures[queen] < scores[queen][3]:
+            ranked.remove(queen)
+            ranked.insert(0, queen)
+            comparison = {
+                "legal_locations": scores[queen][3],
+                "king_can_take_either": queen_captures[queen],
+                "total_king_replies": {queen: -scores[queen][4], first: -scores[first][4]},
+                "note": "Both promotions can be taken from the same locations. The queen covers every bishop line"
+                        " without stalemate. These counts span possible king locations.",
+            }
+            return KingPlan(state["move_number"], squares, ranked, None, comparison)
     return KingPlan(state["move_number"], squares, ranked, None)

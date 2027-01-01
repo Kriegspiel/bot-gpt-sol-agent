@@ -154,6 +154,17 @@ can be played safely without stalemate from every tracked position. This
 extra check preserves promotions and moves that could give immediate mate.
 It can exclude a move that would have been safe at the king’s actual square.
 
+The draw screen also covers promotions that would end the game immediately
+for insufficient material. If local fallback would promote to a bishop,
+the runner compares a listed queen promotion on the same square. Both
+pieces can be taken from exactly the same king locations. The queen covers
+every bishop line, so the runner prefers it if it never stalemates and
+at least one legal position prevents an immediate capture. The model sees
+the number of locations allowing either capture and the total replies to each
+promotion in `promotion_comparison`. These counts give each possible
+location equal weight. The model can still choose the bishop. Knights
+have distinct attacks and receive no such substitution.
+
 If one or more moves mate in every tracked position, the runner plays
 one locally. Otherwise, on a fresh turn with at most four possible king
 locations, it can check one move further. The first move must be legal
