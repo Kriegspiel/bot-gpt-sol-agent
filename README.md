@@ -92,9 +92,18 @@ The `mating_followups` field lists hypothetical mate and stalemate squares.
 The enemy could have blocked the check or have a hidden defender, so
 these hints cannot establish mate or bypass the model.
 
-The runner excludes hints that let the king take a major piece in any
-tested position. Local fallback prefers supported moves with no stalemate
-in the test positions. The model retains every available choice. Hints
+When the king has just one escape, an earlier refused single pawn push
+to that square can suggest a blocker. The runner tests one enemy pawn
+there if it still fits the announced check and the king's reply. It also
+checks for legal pawn replies. In `mate_if_blocked` and
+`stalemate_if_blocked`, each king square maps to the suspected pawn
+square. The original refusal could reflect a pin or a piece that moved.
+
+The runner excludes hints that let the king take a major piece in a
+clear position. Local fallback prefers supported moves with no projected
+stalemate. A mate that requires the pawn gets priority only if the move
+also checks every candidate king on clear lines. The model retains every
+available choice. Hints
 expire after the first attempt. The search skips castling, RAND,
 CrazyKrieg and turns with less than half a second left to act.
 

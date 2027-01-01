@@ -198,7 +198,13 @@ class Player:
         # attempt available and let the model choose the actual plan.
         if not self.followups:
             return attempts
-        preferred = [h["attempt"] for h in self.followups["moves"] if h["supported"] and not h["stalemates_on"]]
+        # A mate requiring a suspected blocker earns priority only if
+        # the move gives check against every clear-board king position.
+        preferred = [
+            h["attempt"] for h in self.followups["moves"]
+            if h["supported"] and not h["stalemates_on"] and not h.get("stalemate_if_blocked")
+            and (h["mates_on"] or h["checks"] == self.followups["king_destinations_tested"])
+        ]
         return preferred + [a for a in attempts if a not in preferred]
 
     def play(self, state: dict, sampled_at: float, stop: threading.Event) -> None:
