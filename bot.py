@@ -186,7 +186,10 @@ class Player:
             return attempts
         # Only referee refusals constrain the king. Unconfirmed journal
         # intents prevent duplicate submissions but provide no board evidence.
-        self.king_plan = king_plan(state, attempts, ongoing_rejections(state), self.king_plan)
+        self.king_plan = king_plan(
+            state, attempts, ongoing_rejections(state), self.king_plan,
+            setup_until=None if rejected or self.model_calls else self.budget.act_until - 0.5, now=self.now,
+        )
         if self.king_plan:
             return self.king_plan.attempts
         if not rejected:
@@ -226,14 +229,14 @@ class Player:
 
             # A continuation is valid only among the newly permitted replies.
             ranked = [attempt for attempt in ranked if attempt in candidates]
-            single_mate = self.king_plan and self.king_plan.single_mate
+            mate_in = self.king_plan and self.king_plan.mate_in
             model_seconds = budget.model_until - self.now()
             rationale = ""
             beliefs = None
             reasoning = None
             # Leave time for a submission and refresh before asking for a plan.
             # Recheck the original deadline after each refusal.
-            needs_plan = not ranked and not single_mate and self.model_calls < 2
+            needs_plan = not ranked and not mate_in and self.model_calls < 2
             probe = None
             if needs_plan and self.model_calls == 0 and (
                 model_seconds > MIN_PLAY_REQUEST_SECONDS + MODEL_SUBMISSION_RESERVE_SECONDS
@@ -319,8 +322,10 @@ class Player:
                 decision.update(reasoning_effort=reasoning[0], budget_seconds=round(model_seconds, 2))
             elif ranked:
                 decision["reason"] = "planned_alternative"
-            elif single_mate:
+            elif mate_in == 1:
                 decision["reason"] = "mate_in_all_king_positions"
+            elif mate_in == 2:
+                decision["reason"] = "mate_within_two_moves"
             elif probe:
                 decision["reason"] = "checker_capture_probe"
             if guarded:

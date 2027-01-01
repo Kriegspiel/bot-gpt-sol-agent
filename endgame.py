@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
+import time
 
 import chess
 
@@ -15,7 +16,7 @@ class KingPlan:
     move_number: int
     squares: frozenset[int]
     attempts: list[str]
-    single_mate: bool
+    mate_in: int | None
 
     def hint(self) -> dict:
         hint = {"possible_count": len(self.squares)}
@@ -367,8 +368,47 @@ def _locations(state: dict, board: chess.Board, previous: KingPlan | None) -> se
     return safe.intersection(chess.scan_forward(replies)) or safe
 
 
+def _common_finish(
+    positions: dict[int, chess.Board], move: chess.Move, deadline: float, now: Callable[[], float],
+) -> bool:
+    """Require the same mating move after every legal reply in every position."""
+    common = None
+    for position in positions.values():
+        board = position.copy(stack=False)
+        # Only the current attempt list can authorize castling. Never assume
+        # a right for either step of a two-move proof.
+        board.castling_rights = chess.BB_EMPTY
+        if not board.is_legal(move):
+            return False
+        board.push(move)
+        if board.is_stalemate():
+            return False
+        for reply in board.legal_moves:
+            if now() >= deadline or board.is_capture(reply):
+                return False
+            board.push(reply)
+            mates = set()
+            candidates = board.legal_moves if common is None else common
+            for finish in candidates:
+                if now() >= deadline:
+                    return False
+                if common is not None and not board.is_legal(finish):
+                    continue
+                board.push(finish)
+                if board.is_checkmate():
+                    mates.add(finish)
+                board.pop()
+            if not mates:
+                return False
+            common = mates
+            board.pop()
+    # A first move can already mate in some of the tracked positions.
+    return bool(common) and now() < deadline
+
+
 def king_plan(
     state: dict, attempts: list[str], refused: set[str], previous: KingPlan | None,
+    *, setup_until: float | None = None, now: Callable[[], float] = time.monotonic,
 ) -> KingPlan | None:
     """Screen every remaining move against each feasible king location."""
     if not bare_king_ending(state):
@@ -439,4 +479,20 @@ def king_plan(
     if centers and protected_alternative:
         ranked = [action for action in ranked if action not in exposed]
     forced = [action for action in ranked if scores[action][1] == len(positions)]
-    return KingPlan(state["move_number"], frozenset(positions), forced or ranked, len(forced) == 1)
+    squares = frozenset(positions)
+    if forced:
+        return KingPlan(state["move_number"], squares, forced, 1)
+
+    if setup_until is not None and not refused and len(positions) <= 4:
+        # Bound the extra search and retain an immediate mating chance if one exists.
+        deadline = min(setup_until, now() + 0.05)
+        possible_mate = any(scores[action][1] for action in ranked)
+        for action in ranked:
+            if now() >= deadline:
+                break
+            draws, mates, losses, legal, _ = scores[action]
+            if draws or losses or legal != len(positions) or (possible_mate and not mates):
+                continue
+            if _common_finish(positions, chess.Move.from_uci(action), deadline, now):
+                return KingPlan(state["move_number"], squares, [action], 2)
+    return KingPlan(state["move_number"], squares, ranked, None)

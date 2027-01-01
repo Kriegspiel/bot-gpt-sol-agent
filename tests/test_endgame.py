@@ -37,7 +37,7 @@ class BareKingTests(unittest.TestCase):
     def test_known_king_distinguishes_mate_from_stalemate(self):
         result = plan(ending())
         self.assertEqual(result.squares, {chess.H8})
-        self.assertTrue(result.single_mate)
+        self.assertEqual(result.mate_in, 1)
         self.assertEqual(result.attempts, ["g6g7"])
         self.assertEqual(plan(ending(actions=("g6f7", "g6e4"))).attempts, ["g6e4"])
         # If all alternatives are gone, still play a legal draw.
@@ -116,7 +116,7 @@ class MajorPieceSafetyTests(unittest.TestCase):
             view["material_summary"] = {"white": {"pieces_remaining": 1}, "black": {"pieces_remaining": 2}}
             view["move_number"] += 1
         locations = frozenset(chess.parse_square(sq) for sq in squares.split())
-        previous = KingPlan(view["move_number"], locations, [], False)
+        previous = KingPlan(view["move_number"], locations, [], None)
         result = plan(view, previous=previous)
         self.assertEqual(result.squares, locations)
         return result.attempts
