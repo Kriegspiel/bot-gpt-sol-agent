@@ -25,7 +25,7 @@ from memory import MemoryStore
 from play import (
     MODEL_SUBMISSION_RESERVE_SECONDS, PLAN_SCHEMA, TurnBudget, checker_capture_probe, clock_seconds,
     fallback_rank, lesson_checkpoint, lesson_query, model_context, ongoing_rejections, parse_plan,
-    play_instructions, project, turn_key,
+    pawn_capture_alternative, play_instructions, project, turn_key,
 )
 from provider import ModelUnavailable, Provider
 from provider_budget import MonthlyBudgetLedger
@@ -320,16 +320,20 @@ class Player:
             guarded = None
             if not probe and not rejected and budget.act_until - self.now() >= 0.5:
                 guarded = guarded_major_alternative(state, choices)
-            # Only try the longer rook slide before a cached backup.
-            # A confirmed refusal leaves the original capture first.
             rook_probe = None
-            if ranked and reasoning is None and rejected:
+            pawn_capture = None
+            if ranked:
                 now = self.now()
                 left = min(budget.act_until - now, clock_seconds(state, sampled_at, now))
                 if left >= MODEL_SUBMISSION_RESERVE_SECONDS:
-                    rook_probe = guarded_rook_probe(state, ranked[0], candidates, rejected)
-            action = probe or guarded or rook_probe or choices[0]
-            if ranked and beliefs is not None and not guarded:
+                    # Leave the original choice first if the referee
+                    # refuses the alternative and confirms the same turn.
+                    if reasoning is None and rejected:
+                        rook_probe = guarded_rook_probe(state, ranked[0], candidates, rejected)
+                    elif reasoning is not None and not rejected:
+                        pawn_capture = pawn_capture_alternative(state, ranked)
+            action = probe or guarded or rook_probe or pawn_capture or choices[0]
+            if ranked and beliefs is not None and not guarded and not pawn_capture:
                 self.beliefs = beliefs
             remaining = min(budget.act_until - self.now(), clock_seconds(state, sampled_at, self.now()))
             if remaining <= 0 or stop.is_set():
@@ -351,6 +355,8 @@ class Player:
                 decision["reason"] = "checker_capture_probe"
             if guarded:
                 decision.update(reason="guarded_major_alternative", rationale="")
+            if pawn_capture:
+                decision.update(reason="repeated_pawn_capture", rationale="")
             self.memory.record_attempt(
                 self.game_id, turn_key=journal_key, action=action, answer=None, decision=decision,
             )

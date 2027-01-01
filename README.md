@@ -49,6 +49,22 @@ decides whether any capture works. A refused promotion also rules out the
 other promotion pieces on the same route. These deductions expire when
 the turn ends.
 
+On a fresh Berkeley turn after a quiet reply, `recent_pawn_refusals`
+lists the turns when a one-square push failed at least twice in the
+previous ten turns. Sol skips promotions, possible pins and lone king
+endings. Moving the pawn or crossing or occupying the target clears the
+history. A pin may have lifted or a blocker may have moved, so every
+listed attempt remains available.
+
+If the refreshed plan starts with such a push followed by a capture on
+the same square by another pawn, Sol tries the capture first. It skips
+possible pins and en passant ranks and needs four seconds left to act.
+Only one of the two moves can work on that board. A moved blocker can
+cost an extra public refusal. After a confirmed refusal, the original
+push stays first if still available. An uncertain submission stops the
+loop. The journal records `repeated_pawn_capture` without the original
+rationale. The fallback order and request limits stay unchanged.
+
 If an ordinary pawn capture fails outside check and the pawn cannot
 expose its king, its destination is empty. The runner skips other pawn
 captures on that square in the current plan and fallback. It keeps pawn

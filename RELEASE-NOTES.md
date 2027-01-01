@@ -1,5 +1,14 @@
 # Release notes
 
+## 1.25.0 — Check Berkeley pawn plans against earlier refusals
+
+- Show the planner which one-square pawn pushes failed on at least two
+  recent turns. Previous refusals can reflect a pin or a blocker that moved.
+- When the first two choices are mutually exclusive pawn moves to the
+  same square, try the planned capture before a repeated push. Keep
+  the push after a confirmed refusal. Skip possible en passant, pins,
+  promotions and short clocks. Leave fallback and request limits unchanged.
+
 ## 1.24.0 — Use check announcements to narrow a lone king's location
 
 - When Sol has only a king and one rook or queen, count distinct king
