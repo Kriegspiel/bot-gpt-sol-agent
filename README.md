@@ -145,10 +145,26 @@ can be played safely without stalemate from every tracked position. This
 extra check preserves promotions and moves that could give immediate mate.
 It can exclude a move that would have been safe at the king’s actual square.
 
-A unique move that mates in every case is
-played without a move request to the model. With less than half a second
-left to act, the runner skips this search. RAND and CrazyKrieg retain their
-usual planning because RAND awards stalemate and CrazyKrieg allows drops.
+If one or more moves mate in every tracked position, the runner plays
+one locally. Otherwise, on a fresh turn with at most four possible king
+locations, it can check one move further. The first move must be legal
+everywhere. In each position it must either mate or leave the same
+finishing move available after every legal king reply. The search rules
+out stalemate and any king capture. It never assumes castling rights.
+If a move on the shortlist can mate immediately, a two-move plan must
+also mate immediately in at least one position. It might still take an
+extra turn at the king's actual square.
+
+The extra search has a 50 ms budget and stops with half a second left
+to act. Without a complete proof the usual planning continues. A verified
+setup is recorded as `mate_within_two_moves` and skips the play request.
+The runner checks the next position from scratch using the updated
+king locations and available moves. It never queues the finishing move.
+These calculations cover board replies while the game remains active.
+Clocks and server turn limits can still end a game earlier. With less
+than half a second left to act the runner skips both searches. RAND
+and CrazyKrieg retain their usual planning because RAND awards stalemate
+and CrazyKrieg allows drops.
 
 Live decisions budget from the remaining clock and a historical 75th-percentile
 checkmate horizon based on public board material, the opponent's role, and the

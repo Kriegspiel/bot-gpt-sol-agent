@@ -1,5 +1,16 @@
 # Release notes
 
+## 1.18.0 — Verify a finish against a lone king
+
+- Play a move that mates in every tracked position locally, including
+  when several such moves are available.
+- On a fresh turn with at most four possible king locations, look for a
+  move that mates immediately or leaves at least one common mating move
+  after every legal reply. Skip lines that permit a capture or stalemate.
+- Allow up to 50 ms for this extra search, with half a second reserved
+  to act. Fall back to the existing plan on timeout. Recompute the next
+  move from the new turn's evidence.
+
 ## 1.17.0 — Compare attacks on a suspected pawn blocker
 
 - After a quiet reply in a small ending, show the planner when an
