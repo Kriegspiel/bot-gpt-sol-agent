@@ -112,6 +112,22 @@ a leading promotion in place. The model retains every available choice.
 Hints expire after the first attempt. The search skips castling, RAND,
 CrazyKrieg and turns with less than half a second left to act.
 
+After a quiet rook or queen slide and a quiet reply, the planner can
+also compare attacks by another rook or queen guarding the moved piece.
+With two to four enemy pieces left, `connected_major_attacks` shows up
+to three alternatives to moving straight back. The runner tests where
+the opposing king could have stayed or stepped on clear lines. Each
+idea would mate at least two of those locations and adds a new one.
+The comparison reports possible stalemates and skips attacks that
+let the projected king take a major. An unsupported attacker must move
+just one square. A partner covering our king on the edge stays in place
+in this comparison.
+
+Hidden defenders can block a line or reply with mate. These ideas
+leave fallback in its original order and keep every attempt available.
+The comparison runs only for the first plan, when there are no
+`mating_followups`. It skips RAND and CrazyKrieg.
+
 In Wild 16 with two pieces per side, a king can protect its last rook or
 queen from capture by the opposing king. After a quiet enemy reply, the
 model receives `last_major_support` listing moves that keep an adjacent
