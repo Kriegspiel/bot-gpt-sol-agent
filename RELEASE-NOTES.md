@@ -1,5 +1,16 @@
 # Release notes
 
+## 1.16.0 — Link review decisions to the original replay
+
+- Use a single timeline for full reviews when every decision matches the
+  replay and the combined input is smaller. Keep the decision rationale,
+  clock evidence and turn key next to the relevant event. Send each new
+  scoresheet entry once, including repeated refusals.
+- Keep separate journals for incomplete or inconsistent histories. The
+  compact and excerpt paths for long reviews retain the existing limits
+  and original evidence numbers. No migration or additional request is
+  needed. Existing reviews and lesson selections stay in place.
+
 ## 1.15.0 — Check planned backups for pins and blocked paths
 
 - Outside check, use confirmed knight and sliding-piece refusals to

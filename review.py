@@ -154,6 +154,94 @@ def _replay_events(moves: list[dict], own_color: str) -> tuple[list[dict], dict]
     }
 
 
+def _player_actions(events: list[dict], side: str) -> Iterator[tuple[int, tuple[str, str]]]:
+    move_number = 1
+    for index, event in enumerate(events):
+        if event["color"] == side:
+            action = "ask_any" if event["question"] == "ASK_ANY" else event["move"]
+            yield index, (f"{side}:{move_number}", action)
+        # Questions and private refusals have replay numbers but do not end a turn.
+        move_number += event["accepted"]
+
+
+def _confirmed(event: dict, receipt: dict) -> bool:
+    answer = receipt.get("answer")
+    return (
+        isinstance(answer, dict) and answer.get("move_done") is event["accepted"]
+        and isinstance(answer.get("announcement"), str)
+        and answer["announcement"] == event["answer"].get("main")
+        and isinstance(receipt.get("decision"), dict)
+    )
+
+
+def _visible_updates(rows: list, seen: dict) -> list[dict] | None:
+    """Return only appended scoresheet entries. A correction needs the original journal."""
+    updates = []
+    for row in rows:
+        if not isinstance(row, dict) or type(row.get("turn")) is not int:
+            return None
+        delta = {"turn": row["turn"]}
+        for color in ("white", "black"):
+            previous = seen.get((row["turn"], color), [])
+            current = row.get(color)
+            if not isinstance(current, list) or current[:len(previous)] != previous:
+                return None
+            # Compare prefixes, not sets. Identical refusals can repeat.
+            if len(current) > len(previous):
+                delta[color] = current[len(previous):]
+            seen[row["turn"], color] = current
+        if len(delta) > 1:
+            updates.append(delta)
+    return updates
+
+
+def _timeline(payload: dict) -> dict | None:
+    """Align a complete journal with the replay, preserving each new visible announcement."""
+    replay = list(payload["replay"])
+    journal = iter(payload["decision_log"])
+    seen = {}
+    linked = set()
+    for index, key in _player_actions(replay, payload["own_color"]):
+        event = replay[index].copy()
+        record = next(journal, {})
+        if "recent_referee_at_start" in record:
+            rows = record["recent_referee_at_start"]
+            if not isinstance(rows, list) or record.get("turn") != key[0]:
+                return None
+            updates = _visible_updates(rows, seen)
+            if updates is None:
+                return None
+            event["visible_before"] = {
+                "public_count": record.get("referee_event_index"),
+                "clock": record.get("clock_at_start"), "updates": updates,
+            }
+            record = next(journal, {})
+        if key in linked or (record.get("turn"), record.get("action")) != key or not _confirmed(event, record):
+            return None
+        linked.add(key)
+        event["turn_key"] = key[0]
+        event["decision"] = record["decision"]
+        # Keep clocks, Ask Any results and any other feedback absent from the replay.
+        feedback = {
+            field: value for field, value in record["answer"].items()
+            if value is not None and value != [] and field not in ("move_done", "announcement")
+            and value != event["answer"].get(field)
+        }
+        if feedback:
+            event["feedback"] = feedback
+        replay[index] = event
+    if next(journal, None) is not None:
+        return None
+    timeline = {k: v for k, v in payload.items() if k != "decision_log"}
+    timeline.update(
+        replay=replay, replay_format="timeline",
+        visibility="visible_before.updates lists new scoresheet entries observed before each attempt. "
+                   "public_count excludes private attempts. Replay ply numbers include every event. "
+                   "Missing observations are unknown. Feedback follows the attempt.",
+    )
+    return timeline
+
+
 def _compact_replay(events: list[dict], journal: list[dict], side: str) -> list[dict]:
     """Join confirmed decisions by the player's turn and action, never by log position."""
     receipts = {
@@ -161,25 +249,13 @@ def _compact_replay(events: list[dict], journal: list[dict], side: str) -> list[
         for entry in journal
         if "action" in entry and isinstance(entry.get("answer"), dict)
     }
-    move_number = 1
-    replay = []
-    for event in events:
-        action = "ask_any" if event["question"] == "ASK_ANY" else event["move"]
-        receipt = receipts.get((f"{side}:{move_number}", action))
-        if event["color"] == side and receipt:
-            answer = receipt["answer"]
-            decision = receipt.get("decision")
-            if (
-                answer.get("move_done") is event["accepted"]
-                and isinstance(answer.get("announcement"), str)
-                and answer.get("announcement") == event["answer"].get("main")
-                and isinstance(decision, dict)
-            ):
-                fields = ("source", "reason", "elapsed_ms")
-                event = {**event, "decision": {key: decision[key] for key in fields if key in decision}}
-        replay.append(event)
-        # Private refusals and questions have a replay ply but do not end a turn.
-        move_number += event["accepted"]
+    replay = list(events)
+    for index, key in _player_actions(events, side):
+        receipt = receipts.get(key)
+        if receipt and _confirmed(events[index], receipt):
+            decision = receipt["decision"]
+            fields = ("source", "reason", "elapsed_ms")
+            replay[index] = {**events[index], "decision": {k: decision[k] for k in fields if k in decision}}
     return replay
 
 
@@ -206,6 +282,11 @@ def _fit_review(payload: dict) -> dict | None:
     # ASCII escaping plus the default JSON separators also bounds the compact
     # ASCII serialization sent by the provider, including non-ASCII messages.
     if len(json.dumps(payload)) <= MAX_REVIEW_CHARS:
+        timeline = _timeline(payload) if payload["decision_log"] else None
+        if timeline is not None and len(json.dumps(timeline)) <= MAX_REVIEW_CHARS:
+            # The provider uses compact JSON. Never expand a smaller full request.
+            if len(json.dumps(timeline, separators=(",", ":"))) < len(json.dumps(payload, separators=(",", ":"))):
+                return timeline
         return payload
     compact = dict(payload)
     events = _compact_replay(payload["replay"], compact.pop("decision_log"), payload["own_color"])

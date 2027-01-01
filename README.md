@@ -164,7 +164,21 @@ text for embedding with `text-embedding-3-small` and saves each vector in
 SQLite. This also indexes lessons already in memory.
 
 Each review uses a single request with a 256,000-character input limit.
-If the replay and journal exceed it, the worker removes repeated observations
+When the full replay and journal fit, the worker can combine them into a
+timeline. It checks each decision against its turn, action, acceptance
+and referee announcement. The original event numbers stay intact. Each
+matched event retains its turn key, decision summary and any additional
+feedback. The timeline includes recorded clocks and shows only the new
+entries in each successive scoresheet observation. Repeated identical
+refusals still count separately. Private attempts can leave the public
+counter unchanged.
+
+The worker uses a timeline only when it reduces the serialized input.
+A missing or contradictory receipt, a revised observation or a journal
+that cannot be aligned keeps the original full format. The local journal
+and previously saved lessons remain unchanged.
+
+If the replay and journal exceed the input limit, the worker removes repeated observations
 and links confirmed decision metadata to replay events by turn, action and
 referee result. If the replay still exceeds the limit, the worker preserves
 the opening and finish and selects eight-event excerpts across the game.
@@ -172,7 +186,7 @@ Each excerpt after the opening carries its starting position. A lesson must
 cite original event numbers actually included in the request. Questions and
 refusals count as events. Game identifiers stay out of the model input.
 
-The local result records `review_format` (`full`, `compact` or `excerpts`),
+The local result records `review_format` (`full`, `timeline`, `compact` or `excerpts`),
 `included_replay_events` and the original `replay_events` count. A review
 whose opening and finish cannot fit still records `replay_exceeds_review_limit`
 without calling the model. Earlier skipped reviews remain complete.
