@@ -18,7 +18,8 @@ import requests
 
 from clock_policy import MIN_PLAY_REQUEST_SECONDS, reasoning_for
 from endgame import (
-    KingPlan, guarded_major_alternative, guarded_major_slides, king_plan, last_checker_capture, mating_followups,
+    KingPlan, blocker_pressure, guarded_major_alternative, guarded_major_slides, king_plan, last_checker_capture,
+    mating_followups,
 )
 from memory import MemoryStore
 from play import (
@@ -260,6 +261,8 @@ class Player:
                     context["opponent_king_hypotheses"] = self.king_plan.hint()
                 if self.followups:
                     context["mating_followups"] = self.followups
+                if not rejected and (pressure := blocker_pressure(state, candidates)):
+                    context["blocker_pressure"] = pressure
                 if not rejected and (slides := guarded_major_slides(state, candidates)):
                     context["last_major_support"] = {
                         "moves": slides,
