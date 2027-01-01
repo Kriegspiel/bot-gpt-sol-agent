@@ -18,8 +18,8 @@ import requests
 
 from clock_policy import MIN_PLAY_REQUEST_SECONDS, reasoning_for
 from endgame import (
-    KingPlan, blocker_pressure, connected_major_attacks, guarded_major_alternative, guarded_major_slides, king_plan,
-    last_checker_capture, mating_followups,
+    KingPlan, blocker_pressure, connected_major_attacks, guarded_major_alternative, guarded_major_slides,
+    guarded_rook_probe, king_plan, last_checker_capture, mating_followups,
 )
 from memory import MemoryStore
 from play import (
@@ -320,16 +320,26 @@ class Player:
             guarded = None
             if not probe and not rejected and budget.act_until - self.now() >= 0.5:
                 guarded = guarded_major_alternative(state, choices)
-            action = probe or guarded or choices[0]
+            # Only try the longer rook slide before a cached backup.
+            # A confirmed refusal leaves the original capture first.
+            rook_probe = None
+            if ranked and reasoning is None and rejected:
+                now = self.now()
+                left = min(budget.act_until - now, clock_seconds(state, sampled_at, now))
+                if left >= MODEL_SUBMISSION_RESERVE_SECONDS:
+                    rook_probe = guarded_rook_probe(state, ranked[0], candidates, rejected)
+            action = probe or guarded or rook_probe or choices[0]
             if ranked and beliefs is not None and not guarded:
                 self.beliefs = beliefs
             remaining = min(budget.act_until - self.now(), clock_seconds(state, sampled_at, self.now()))
             if remaining <= 0 or stop.is_set():
                 return
             rejected.add(action)
-            source = "model" if ranked else "fallback"
+            source = "model" if ranked and not rook_probe else "fallback"
             decision = {"source": source, "rationale": rationale if ranked else ""}
-            if ranked and reasoning is not None:
+            if rook_probe:
+                decision.update(reason="guarded_rook_probe", rationale="")
+            elif ranked and reasoning is not None:
                 decision.update(reasoning_effort=reasoning[0], budget_seconds=round(model_seconds, 2))
             elif ranked:
                 decision["reason"] = "planned_alternative"

@@ -8,7 +8,7 @@ import time
 
 import chess
 
-from play import MOVE_ATTEMPT, SQUARE, bare_king_ending, full_move_number, last_opponent_move
+from play import MOVE_ATTEMPT, SQUARE, bare_king_ending, full_move_number, last_opponent_move, ongoing_rejections
 
 
 @dataclass(frozen=True)
@@ -268,6 +268,60 @@ def guarded_major_alternative(state: dict, attempts: list[str]) -> str | None:
         if (chess.BB_KING_ATTACKS[square] & ~(covered | attacks)).bit_count() <= 1:
             return None
     return slides[0]
+
+
+def guarded_rook_probe(state: dict, backup: str, attempts: list[str], rejected: set[str]) -> str | None:
+    """Try sliding through a square our king could not enter in a quiet Wild 16 ending."""
+    side = state["your_color"]
+    other = "black" if side == "white" else "white"
+    remaining = state["material_summary"][other].get("pieces_remaining")
+    if (
+        state["rule_variant"] != "wild16" or remaining not in (2, 3)
+        or state["material_summary"][side].get("pieces_remaining") != 2
+        or last_opponent_move(state) != "Opponent move — Move complete"
+        or "check" in (_last_own_move(state).get("message") or "").lower()
+        or len(rejected) < 2 or rejected != ongoing_rejections(state)
+        or backup not in attempts or len(backup) != 4 or not MOVE_ATTEMPT.fullmatch(backup)
+        or backup[:2] == backup[2:]
+    ):
+        return None
+    board = chess.Board(state["your_fen"])
+    king = board.king(board.turn)
+    if (
+        king is None or board.occupied.bit_count() != 2 or board.occupied_co[not board.turn]
+        or board.kings & (chess.BB_BACKRANKS | chess.BB_FILE_A | chess.BB_FILE_H)
+        or any(len(action) != 4 or action[:2] != chess.square_name(king) for action in rejected)
+    ):
+        return None
+    move = chess.Move.from_uci(backup)
+    origin, target = move.from_square, move.to_square
+    if board.piece_type_at(origin) != chess.ROOK or not board.is_pseudo_legal(move):
+        return None
+    # With the rook diagonally adjacent, a lone enemy king cannot
+    # attack both intervening corners. Another defender must be active.
+    refused_squares = {action[2:] for action in rejected}
+    corners = chess.BB_KING_ATTACKS[king] & chess.BB_KING_ATTACKS[origin]
+    if (
+        chess.square_distance(king, origin) != 1 or corners.bit_count() != 2
+        or not corners & chess.BB_SQUARES[target]
+        or any(chess.square_name(sq) not in refused_squares for sq in chess.scan_forward(corners))
+    ):
+        return None
+    beyond = 2 * target - origin
+    if not 0 <= beyond < 64 or chess.square_distance(king, beyond) != 1:
+        return None
+    probe = backup[:2] + chess.square_name(beyond)
+    if probe not in attempts or probe[2:] in refused_squares:
+        return None
+    # Keep the backup if it could mate. Clear lines give our maximum
+    # coverage. Each other enemy piece could block one more flight.
+    board.push(move)
+    attacks = board.attacks_mask(target)
+    covered = board.occupied | chess.BB_KING_ATTACKS[king]
+    for square in chess.scan_forward(attacks & ~covered):
+        if (chess.BB_KING_ATTACKS[square] & ~(covered | attacks)).bit_count() < remaining:
+            return None
+    return probe
 
 
 def _checking_line(state: dict) -> list[dict]:
