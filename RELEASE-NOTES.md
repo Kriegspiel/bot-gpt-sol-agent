@@ -1,5 +1,17 @@
 # Release notes
 
+## 1.14.0 — Keep the last rook or queen protected in Wild 16
+
+- When each side has two pieces and the opponent replies quietly, show
+  the planner moves that keep a rook or queen next to its king. Keep
+  this advice optional for kings on the edge, where a capture can mate.
+- Away from the edge, try one such backup from the current plan or local
+  fallback before moving the same piece out of protection. Preserve
+  possible mates, check responses, recaptures and follow-ups to checks.
+  A blind capture can still be missed. Skip the change after any attempt
+  or with less than half a second to act. Keep the existing clock,
+  model limits and submission safeguards.
+
 ## 1.13.0 — Check pawn capture backups against referee evidence
 
 - After a refused diagonal pawn capture proves a square empty, skip
