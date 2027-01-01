@@ -260,6 +260,38 @@ def guarded_major_alternative(state: dict, attempts: list[str]) -> str | None:
     return slides[0]
 
 
+def _king_steps(before: chess.Board, board: chess.Board, message: str) -> dict[int, chess.Board]:
+    """Reconstruct quiet king steps after the announced check."""
+    replies = 0
+    for origin in chess.SquareSet(~(before.occupied | board.occupied)):
+        if not before.is_attacked_by(board.turn, origin) and _matches_check(board, origin, message):
+            replies |= chess.BB_KING_ATTACKS[origin]
+    positions = {}
+    for square in chess.scan_forward(replies & ~board.occupied):
+        if not board.is_attacked_by(board.turn, square):
+            position = board.copy(stack=False)
+            position.set_piece_at(square, chess.Piece(chess.KING, not board.turn))
+            positions[square] = position
+    return positions
+
+
+def _pawn_blocks(
+    state: dict, before: chess.Board, board: chess.Board, message: str,
+) -> dict[int, dict[int, chess.Board]]:
+    """Test one stationary pawn at a time, consistent with the check and quiet reply."""
+    blocks = {}
+    for target in _refused_pushes(state, board):
+        if chess.BB_SQUARES[target] & chess.BB_BACKRANKS:
+            continue
+        pawn = chess.Piece(chess.PAWN, not board.turn)
+        prior, current = before.copy(stack=False), board.copy(stack=False)
+        prior.set_piece_at(target, pawn)
+        current.set_piece_at(target, pawn)
+        if not current.is_check():
+            blocks[target] = _king_steps(prior, current, message)
+    return blocks
+
+
 def mating_followups(state: dict, attempts: list[str]) -> dict:
     """Conditional mates if the king stepped away and other enemy pieces stay out of play."""
     opponent = "black" if state["your_color"] == "white" else "white"
@@ -289,16 +321,8 @@ def mating_followups(state: dict, attempts: list[str]) -> dict:
     ):
         return {}
     before.set_piece_at(move.from_square, chess.Piece(chess.PAWN, board.turn) if move.promotion else piece)
-    replies = 0
-    for origin in chess.SquareSet(~(before.occupied | board.occupied)):
-        if not before.is_attacked_by(board.turn, origin) and _matches_check(board, origin, last["message"]):
-            replies |= chess.BB_KING_ATTACKS[origin]
-    positions = {}
-    for square in chess.scan_forward(replies & ~board.occupied):
-        if not board.is_attacked_by(board.turn, square):
-            position = board.copy(stack=False)
-            position.set_piece_at(square, chess.Piece(chess.KING, not board.turn))
-            positions[square] = position
+    positions = _king_steps(before, board, last["message"])
+    blocks = _pawn_blocks(state, before, board, last["message"]) if board.pawns and positions else {}
 
     hints = []
     for action in attempts:
@@ -306,6 +330,7 @@ def mating_followups(state: dict, attempts: list[str]) -> dict:
             continue
         move = chess.Move.from_uci(action)
         mates, draws = [], []
+        blocked_mates, blocked_draws = {}, {}
         checks = 0
         for square, position in positions.items():
             if not position.is_legal(move):
@@ -313,8 +338,20 @@ def mating_followups(state: dict, attempts: list[str]) -> dict:
             position.push(move)
             check = position.is_check()
             checks += check
-            if not any(position.legal_moves):
+            replies = position.generate_legal_moves()
+            reply = next(replies, None)
+            if reply is None:
                 (mates if check else draws).append(chess.square_name(square))
+            elif reply.to_square in blocks and next(replies, None) is None:
+                # A refused push might mark the only flight. Replay the move
+                # with a pawn there, including the pawn's own legal replies.
+                alternate = blocks[reply.to_square].get(square)
+                if alternate is not None and alternate.is_legal(move):
+                    alternate.push(move)
+                    if not any(alternate.legal_moves):
+                        result = blocked_mates if alternate.is_check() else blocked_draws
+                        result[chess.square_name(square)] = chess.square_name(reply.to_square)
+                    alternate.pop()
             exposed = any(
                 position.piece_type_at(reply.to_square) in (chess.ROOK, chess.QUEEN)
                 for reply in position.generate_legal_captures()
@@ -323,20 +360,36 @@ def mating_followups(state: dict, attempts: list[str]) -> dict:
             if exposed:
                 break
         else:
-            if mates:
+            if mates or blocked_mates:
                 # Support on the visible board can still be blocked by a hidden piece.
                 board.push(move)
                 covered = board.is_attacked_by(not board.turn, move.to_square)
                 board.pop()
-                hints.append({
+                hint = {
                     "attempt": action, "mates_on": mates, "stalemates_on": draws,
                     "supported": covered, "checks": checks,
-                })
-    hints.sort(key=lambda h: (-len(h["mates_on"]), len(h["stalemates_on"]), not h["supported"], -h["checks"]))
+                }
+                if blocked_mates:
+                    hint["mate_if_blocked"] = blocked_mates
+                if blocked_draws:
+                    hint["stalemate_if_blocked"] = blocked_draws
+                hints.append(hint)
+    hints.sort(key=lambda h: (
+        -len(h["mates_on"]) - len(h.get("mate_if_blocked", {})),
+        len(h["stalemates_on"]), not h["supported"], -h["checks"], -len(h["mates_on"]),
+    ))
     if not hints:
         return {}
+    assumption = "If the king moved and other enemy pieces do not interfere. Hidden defenses can change the result."
+    if any("mate_if_blocked" in h or "stalemate_if_blocked" in h for h in hints[:3]):
+        assumption += (
+            " In *_if_blocked, each king square maps to its only escape."
+            " These outcomes require an enemy pawn there. A refused push suggests a blocker,"
+            " but it could have moved or the push could have been pinned."
+            " Avoid possible stalemate."
+        )
     return {
-        "assumption": "If the king moved and other enemy pieces do not interfere. Hidden defenses can change the result.",
+        "assumption": assumption,
         "king_destinations_tested": len(positions),
         "moves": hints[:3],
     }

@@ -1,5 +1,16 @@
 # Release notes
 
+## 1.19.0 — Check whether a pawn blocks the king's last escape
+
+- After a noncapturing check and a quiet reply in a small ending, test
+  whether an earlier refused pawn push points to the opposing king's
+  only escape. Show the planner which moves could mate or stalemate if
+  an enemy pawn still occupies that square.
+- Keep these outcomes conditional. The planner retains every attempt.
+  Local fallback gives a new mating idea priority only with visible
+  support, no projected stalemate and check against every clear-board
+  king location. Turn deadlines and request limits stay the same.
+
 ## 1.18.0 — Verify a finish against a lone king
 
 - Play a move that mates in every tracked position locally, including
