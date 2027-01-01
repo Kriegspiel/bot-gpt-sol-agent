@@ -134,8 +134,8 @@ def _last_own_move(state: dict) -> dict:
     ), {})
 
 
-def _refused_pushes(state: dict, board: chess.Board) -> dict[int, str]:
-    """Recent one-step refusals by pawns still in place, never proof of occupancy."""
+def _refused_pushes(state: dict, board: chess.Board, *, include_double: bool = False) -> dict[int, str]:
+    """Recent refusals by pawns still in place, never proof of occupancy."""
     side = state["your_color"]
     pushes = {}
     for row in state["referee_turns"][-10:]:
@@ -147,10 +147,17 @@ def _refused_pushes(state: dict, board: chess.Board) -> dict[int, str]:
                 continue
             origin, target = chess.parse_square(action[:2]), chess.parse_square(action[2:4])
             if entry.get("kind") == "illegal_move":
+                if board.piece_type_at(origin) != chess.PAWN:
+                    continue
+                step = 8 if board.turn else -8
                 if (
-                    board.piece_type_at(origin) == chess.PAWN and not board.piece_at(target)
-                    and target - origin == (8 if board.turn else -8)
+                    include_double and target - origin == 2 * step
+                    and chess.square_rank(origin) == (1 if board.turn else 6)
                 ):
+                    # The nearer square could hold a pawn stopped by our own.
+                    # The farther square could also explain the refusal.
+                    target = origin + step
+                if not board.piece_at(target) and target - origin == step:
                     pushes[target] = action
             elif pushes and entry.get("kind") in {"move", "capture"}:
                 # An accepted move onto, off or through the square supersedes the refusal.
@@ -263,12 +270,56 @@ def guarded_major_alternative(state: dict, attempts: list[str]) -> str | None:
     return slides[0]
 
 
-def _king_steps(before: chess.Board, board: chess.Board, message: str) -> dict[int, chess.Board]:
-    """Reconstruct quiet king steps after the announced check."""
-    replies = 0
-    for origin in chess.SquareSet(~(before.occupied | board.occupied)):
-        if not before.is_attacked_by(board.turn, origin) and _matches_check(board, origin, message):
-            replies |= chess.BB_KING_ATTACKS[origin]
+def _checking_line(state: dict) -> list[dict]:
+    """A noncapturing check and, at most, one subsequent quiet turn."""
+    last = _last_own_move(state)
+    moves = [last]
+    if last.get("message") == "Move attempt — Move complete":
+        prior = {
+            **state, "move_number": state["move_number"] - 2,
+            "referee_turns": [row for row in state["referee_turns"][-3:] if row["turn"] < full_move_number(state)],
+        }
+        if last_opponent_move(prior) != "Opponent move — Move complete":
+            return []
+        moves.insert(0, _last_own_move(prior))
+    if "check" not in moves[0].get("message", "").lower():
+        return []
+    if any(m.get("kind") != "move" or not MOVE_ATTEMPT.fullmatch(m.get("move_uci", "")) for m in moves):
+        return []
+    return moves
+
+
+def _king_steps(
+    board: chess.Board, moves: list[dict], pawn: int | None = None, *, other_defender: bool = True,
+) -> dict[int, chess.Board]:
+    """Rewind the visible moves, then trace replies consistent with both announcements."""
+    if pawn is not None:
+        board = board.copy(stack=False)
+        board.set_piece_at(pawn, chess.Piece(chess.PAWN, not board.turn))
+    history = []
+    for item in reversed(moves):
+        move = chess.Move.from_uci(item["move_uci"])
+        before = board.copy(stack=False)
+        piece = before.remove_piece_at(move.to_square)
+        path = chess.between(move.from_square, move.to_square)
+        if not piece or before.piece_at(move.from_square) or board.is_check() or path & board.occupied or (
+            piece.piece_type == chess.KING and chess.square_distance(move.from_square, move.to_square) > 1
+        ):
+            return {}
+        before.set_piece_at(move.from_square, chess.Piece(chess.PAWN, board.turn) if move.promotion else piece)
+        history.append((before, board, item["message"], path))
+        board = before
+
+    replies = chess.BB_ALL
+    for before, board, message, path in reversed(history):
+        origins = replies & ~(before.occupied | board.occupied | path)
+        replies = 0
+        for origin in chess.scan_forward(origins):
+            if not before.is_attacked_by(board.turn, origin) and _matches_check(board, origin, message):
+                replies |= chess.BB_KING_ATTACKS[origin]
+                # After a quiet move a different defender may have moved.
+                if other_defender and "check" not in message.lower():
+                    replies |= chess.BB_SQUARES[origin]
     positions = {}
     for square in chess.scan_forward(replies & ~board.occupied):
         if not board.is_attacked_by(board.turn, square):
@@ -276,23 +327,6 @@ def _king_steps(before: chess.Board, board: chess.Board, message: str) -> dict[i
             position.set_piece_at(square, chess.Piece(chess.KING, not board.turn))
             positions[square] = position
     return positions
-
-
-def _pawn_blocks(
-    state: dict, before: chess.Board, board: chess.Board, message: str,
-) -> dict[int, dict[int, chess.Board]]:
-    """Test one stationary pawn at a time, consistent with the check and quiet reply."""
-    blocks = {}
-    for target in _refused_pushes(state, board):
-        if chess.BB_SQUARES[target] & chess.BB_BACKRANKS:
-            continue
-        pawn = chess.Piece(chess.PAWN, not board.turn)
-        prior, current = before.copy(stack=False), board.copy(stack=False)
-        prior.set_piece_at(target, pawn)
-        current.set_piece_at(target, pawn)
-        if not current.is_check():
-            blocks[target] = _king_steps(prior, current, message)
-    return blocks
 
 
 def mating_followups(state: dict, attempts: list[str]) -> dict:
@@ -304,28 +338,24 @@ def mating_followups(state: dict, attempts: list[str]) -> dict:
         or last_opponent_move(state) != "Opponent move — Move complete"
     ):
         return {}
-    last = _last_own_move(state)
-    if (
-        last.get("kind") != "move" or "check" not in last.get("message", "").lower()
-        or not MOVE_ATTEMPT.fullmatch(last.get("move_uci", ""))
-    ):
+    moves = _checking_line(state)
+    if not moves:
         return {}
     board = chess.Board(state["your_fen"])
     if not board.kings or not (board.queens or board.rooks) or board.occupied_co[not board.turn]:
         return {}
 
-    # Rewind our checking move. With clear lines, the opposing king could
-    # not already have been in check. Skip castling, which moves two pieces.
-    move = chess.Move.from_uci(last["move_uci"])
-    before = board.copy(stack=False)
-    piece = before.remove_piece_at(move.to_square)
-    if not piece or before.piece_at(move.from_square) or (
-        piece.piece_type == chess.KING and chess.square_distance(move.from_square, move.to_square) > 1
-    ):
-        return {}
-    before.set_piece_at(move.from_square, chess.Piece(chess.PAWN, board.turn) if move.promotion else piece)
-    positions = _king_steps(before, board, last["message"])
-    blocks = _pawn_blocks(state, before, board, last["message"]) if board.pawns and positions else {}
+    positions = _king_steps(board, moves)
+    blocks = {}
+    double_push = False
+    if board.pawns and positions:
+        # A stationary pawn leaves only the king to move unless there
+        # is a third piece that could have made the quiet reply.
+        other_defender = state["material_summary"][opponent]["pieces_remaining"] == 3
+        for target, push in _refused_pushes(state, board, include_double=True).items():
+            if not chess.BB_SQUARES[target] & chess.BB_BACKRANKS:
+                double_push |= chess.parse_square(push[2:4]) != target
+                blocks[target] = _king_steps(board, moves, target, other_defender=other_defender)
 
     hints = []
     for action in attempts:
@@ -384,18 +414,28 @@ def mating_followups(state: dict, attempts: list[str]) -> dict:
     if not hints:
         return {}
     assumption = "If the king moved and other enemy pieces do not interfere. Hidden defenses can change the result."
+    if len(moves) == 2:
+        assumption = (
+            "If the king escaped the previous check, then stayed or took one more step on clear lines."
+            " Hidden defenses can change the result."
+        )
     if any("mate_if_blocked" in h or "stalemate_if_blocked" in h for h in hints[:3]):
         assumption += (
             " In *_if_blocked, each king square maps to its only escape."
             " These outcomes require an enemy pawn there. A refused push suggests a blocker,"
             " but it could have moved or the push could have been pinned."
-            " Avoid possible stalemate."
         )
-    return {
+        if double_push:
+            assumption += " A double push could have been blocked on either square."
+        assumption += " Avoid possible stalemate."
+    result = {
         "assumption": assumption,
         "king_destinations_tested": len(positions),
         "moves": hints[:3],
     }
+    if len(moves) == 2:
+        result["quiet_turn_since_check"] = True
+    return result
 
 
 def _locations(state: dict, board: chess.Board, previous: KingPlan | None) -> set[int]:

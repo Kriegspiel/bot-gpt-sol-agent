@@ -1,5 +1,16 @@
 # Release notes
 
+## 1.21.0 — Keep mating ideas through one quiet turn
+
+- After a noncapturing check and a quiet reply, let the planner use
+  one more quiet move from each side to narrow the possible king
+  squares. Include the possibility that a different defender moved.
+- A refused double pawn push can suggest a pawn on the king's last
+  escape. Test the nearer square and explain why the evidence is
+  uncertain. Show both possible mates and stalemates.
+- Keep all available choices and the existing request and clock limits.
+  Older hints leave a leading promotion in place. A refusal clears them.
+
 ## 1.20.0 — Verify promotions against a lone king
 
 - Screen out bishop and knight promotions that immediately draw by

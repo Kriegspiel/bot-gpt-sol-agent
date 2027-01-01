@@ -86,25 +86,30 @@ CrazyKrieg and turns with a prior attempt.
 After giving check without a capture and receiving a quiet reply, the
 runner can show the model up to three possible mating moves. It needs
 a rook or queen and an opponent with two or three pieces including the
-king. It rewinds its own last move, finds king squares that fit the
-announced check and tests one-step escapes on otherwise clear lines.
+king. It rewinds the checking move, finds king squares that fit the
+announcement and tests one-step escapes on otherwise clear lines.
+If both sides then played one more quiet move, it also tests which
+of those escapes fit the absence of a check. The king may have moved
+again or stayed put while another defender moved. The runner marks
+these older hints with `quiet_turn_since_check`.
 The `mating_followups` field lists hypothetical mate and stalemate squares.
 The enemy could have blocked the check or have a hidden defender, so
 these hints cannot establish mate or bypass the model.
 
-When the king has just one escape, an earlier refused single pawn push
-to that square can suggest a blocker. The runner tests one enemy pawn
-there if it still fits the announced check and the king's reply. It also
-checks for legal pawn replies. In `mate_if_blocked` and
+When the king has just one escape, an earlier refused pawn push can
+suggest a blocker immediately ahead of our pawn. A two-square push
+could also have failed on the farther square. The runner tests one
+stationary enemy pawn on the nearer square if it fits the check and
+subsequent moves. It also checks for legal pawn replies. In `mate_if_blocked` and
 `stalemate_if_blocked`, each king square maps to the suspected pawn
 square. The original refusal could reflect a pin or a piece that moved.
 
 The runner excludes hints that let the king take a major piece in a
 clear position. Local fallback prefers supported moves with no projected
 stalemate. A mate that requires the pawn gets priority only if the move
-also checks every candidate king on clear lines. The model retains every
-available choice. Hints
-expire after the first attempt. The search skips castling, RAND,
+also checks every candidate king on clear lines. An older hint leaves
+a leading promotion in place. The model retains every available choice.
+Hints expire after the first attempt. The search skips castling, RAND,
 CrazyKrieg and turns with less than half a second left to act.
 
 In Wild 16 with two pieces per side, a king can protect its last rook or
