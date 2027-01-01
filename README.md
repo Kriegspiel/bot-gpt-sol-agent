@@ -72,6 +72,23 @@ in the test positions. The model retains every available choice. Hints
 expire after the first attempt. The search skips castling, RAND,
 CrazyKrieg and turns with less than half a second left to act.
 
+In Wild 16 with two pieces per side, a king can protect its last rook or
+queen from capture by the opposing king. After a quiet enemy reply, the
+model receives `last_major_support` listing moves that keep an adjacent
+rook or queen beside its king. The runner skips this advice after giving
+check and after any attempt this turn. For a king on the edge the list
+is advisory only. A hidden piece can still capture, sometimes with mate.
+
+With the king away from the edge and at least half a second left to act,
+the runner can try a guarded move first. It must be in the refreshed model
+plan, or in the fallback list when there is no plan. The original first
+choice must move the same piece away from its king and have no possible
+mate even if the other enemy piece blocks an escape. The runner records
+`guarded_major_alternative` and omits the original rationale. A private
+refusal restores the order of the remaining attempts. An uncertain
+submission ends the attempt loop. This preference can miss an unannounced
+capture, and proximity to the king does not guarantee a legal recapture.
+
 When the opponent has a king and one other piece, a single check identifies
 that piece as the checker. If the runner has a rook or queen, it tests the
 offered attempts against all placements consistent with its own pieces and

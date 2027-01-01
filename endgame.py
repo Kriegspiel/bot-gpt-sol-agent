@@ -130,6 +130,57 @@ def _last_own_move(state: dict) -> dict:
     ), {})
 
 
+def guarded_major_slides(state: dict, attempts: list[str]) -> list[str]:
+    """Moves keeping our last rook or queen under king protection in a quiet ending."""
+    if (
+        state["rule_variant"] != "wild16"
+        or any(state["material_summary"][side].get("pieces_remaining") != 2 for side in ("white", "black"))
+        or last_opponent_move(state) != "Opponent move — Move complete"
+        or "check" in (_last_own_move(state).get("message") or "").lower()
+    ):
+        return []
+    board = chess.Board(state["your_fen"])
+    king = board.king(board.turn)
+    if king is None or board.occupied.bit_count() != 2 or board.occupied_co[not board.turn]:
+        return []
+    guard = chess.BB_KING_ATTACKS[king]
+    major = (board.rooks | board.queens) & guard
+    if not major:
+        return []
+    origin = chess.square_name(chess.lsb(major))
+    return [
+        action for action in attempts
+        if action[:2] == origin and guard & chess.BB_SQUARES[chess.parse_square(action[2:4])]
+    ]
+
+
+def guarded_major_alternative(state: dict, attempts: list[str]) -> str | None:
+    """Try a supported slide from this plan before an exposed slide that cannot mate."""
+    if len(attempts) < 2:
+        return None
+    slides = guarded_major_slides(state, attempts)
+    if not slides or attempts[0] in slides or attempts[0][:2] != slides[0][:2]:
+        return None
+    board = chess.Board(state["your_fen"])
+    # A piece next to an edge king can block an escape or invite a mating
+    # capture. Leave the choice to the planner in that case.
+    if board.kings & (chess.BB_BACKRANKS | chess.BB_FILE_A | chess.BB_FILE_H):
+        return None
+
+    # Preserve any possible mate. An adjacent king could take the unguarded
+    # checker. At greater distance the other enemy piece can occupy at most
+    # one escape square. Clear rays maximize our attacks after the king moves.
+    primary = chess.Move.from_uci(attempts[0])
+    board.push(primary)
+    attacks = board.attacks_mask(primary.to_square)
+    covered = chess.BB_KING_ATTACKS[chess.lsb(board.kings)] | board.kings
+    possible = attacks & ~(covered | chess.BB_KING_ATTACKS[primary.to_square])
+    for square in chess.scan_forward(possible):
+        if (chess.BB_KING_ATTACKS[square] & ~(covered | attacks)).bit_count() <= 1:
+            return None
+    return slides[0]
+
+
 def mating_followups(state: dict, attempts: list[str]) -> dict:
     """Conditional mates if the king stepped away and other enemy pieces stay out of play."""
     opponent = "black" if state["your_color"] == "white" else "white"

@@ -17,7 +17,9 @@ from sqlite3 import OperationalError
 import requests
 
 from clock_policy import MIN_PLAY_REQUEST_SECONDS, reasoning_for
-from endgame import KingPlan, king_plan, last_checker_capture, mating_followups
+from endgame import (
+    KingPlan, guarded_major_alternative, guarded_major_slides, king_plan, last_checker_capture, mating_followups,
+)
 from memory import MemoryStore
 from play import (
     MODEL_SUBMISSION_RESERVE_SECONDS, PLAN_SCHEMA, TurnBudget, checker_capture_probe, clock_seconds,
@@ -226,6 +228,7 @@ class Player:
             single_mate = self.king_plan and self.king_plan.single_mate
             model_seconds = budget.model_until - self.now()
             rationale = ""
+            beliefs = None
             reasoning = None
             # Leave time for a submission and refresh before asking for a plan.
             # Recheck the original deadline after each refusal.
@@ -257,6 +260,12 @@ class Player:
                     context["opponent_king_hypotheses"] = self.king_plan.hint()
                 if self.followups:
                     context["mating_followups"] = self.followups
+                if not rejected and (slides := guarded_major_slides(state, candidates)):
+                    context["last_major_support"] = {
+                        "moves": slides,
+                        "note": "These slides stay beside your king. Consider a guarded backup. "
+                                "The other piece may still capture, even with mate at the edge.",
+                    }
                 future = self.provider.start(
                     purpose="play", game_id=self.game_id, instructions=self.instructions,
                     context=context, schema=PLAN_SCHEMA, deadline=budget.model_until,
@@ -287,10 +296,16 @@ class Player:
                     if not candidates:
                         return
                     ranked = [attempt for attempt in ranked if attempt in candidates]
-                    if ranked:
-                        self.beliefs = beliefs
 
-            action = probe or (ranked or candidates)[0]
+            # On a fresh turn try at most one guarded slide from this plan.
+            # A private refusal leaves the original order for the next pass.
+            choices = ranked or candidates
+            guarded = None
+            if not probe and not rejected and budget.act_until - self.now() >= 0.5:
+                guarded = guarded_major_alternative(state, choices)
+            action = probe or guarded or choices[0]
+            if ranked and beliefs is not None and not guarded:
+                self.beliefs = beliefs
             remaining = min(budget.act_until - self.now(), clock_seconds(state, sampled_at, self.now()))
             if remaining <= 0 or stop.is_set():
                 return
@@ -305,6 +320,8 @@ class Player:
                 decision["reason"] = "mate_in_all_king_positions"
             elif probe:
                 decision["reason"] = "checker_capture_probe"
+            if guarded:
+                decision.update(reason="guarded_major_alternative", rationale="")
             self.memory.record_attempt(
                 self.game_id, turn_key=journal_key, action=action, answer=None, decision=decision,
             )
