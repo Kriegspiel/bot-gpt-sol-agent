@@ -57,6 +57,19 @@ advances, piece moves and drops to the square. A replan receives
 blocker there. This check skips possible en passant ranks. Only a
 referee refusal on the current turn counts as evidence.
 
+Outside check, a knight move or one-square rook, bishop or queen move
+that fits the visible board can only fail by exposing the king. The
+runner then skips moves by that piece off the pin line. Sliding farther
+along the same path as a refused slide also fails, whether a hidden
+piece blocked the way or the moving piece was pinned.
+
+If a refused slide crosses exactly one square and moving cannot expose
+the king, the intervening square is occupied. Keep possible captures on
+that square and skip moves through it, pawn advances onto it and drops
+there. A replan receives `pinned_pieces_this_turn` and
+`confirmed_slider_blockers` when known. These checks use confirmed
+refusals from this turn and preserve the order of the remaining choices.
+
 After giving check without a capture and receiving a quiet reply, the
 runner can show the model up to three possible mating moves. It needs
 a rook or queen and an opponent with two or three pieces including the

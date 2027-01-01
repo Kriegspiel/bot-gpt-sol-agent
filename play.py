@@ -344,6 +344,47 @@ def pawn_push_targets(state: dict, moves: list[str] | set[str]) -> dict[str, str
     return _pawn_targets(state, moves)[0]
 
 
+def _piece_refusals(state: dict, refused: set[str]) -> tuple[dict[str, int], dict[str, int], set[str]]:
+    """Return pin lines, refused paths by origin, and known occupied squares."""
+    if not refused:
+        return {}, {}, set()
+    message = last_opponent_move(state)
+    if not message or "check" in message.lower():
+        return {}, {}, set()
+    board = chess.Board(state["your_fen"])
+    king = board.king(board.turn)
+    if king is None:
+        return {}, {}, set()
+    pins, paths, blockers = {}, {}, set()
+    for action in refused:
+        if not MOVE_ATTEMPT.fullmatch(action) or action[:2] == action[2:4]:
+            continue
+        move = chess.Move.from_uci(action)
+        source, target = move.from_square, move.to_square
+        if board.piece_type_at(source) not in (chess.KNIGHT, chess.BISHOP, chess.ROOK, chess.QUEEN):
+            continue
+        if not board.is_pseudo_legal(move):
+            continue  # Own obstructions or bad geometry reveal nothing.
+        origin = action[:2]
+        between = chess.between(source, target)
+        line = chess.ray(king, source)
+        could_expose = (
+            line and not chess.between(king, source) & board.occupied
+            and not line & chess.BB_SQUARES[target]
+        )
+        # A knight or a one-square slide cannot be blocked. Outside check
+        # only exposing the king can explain the refusal.
+        if not between and could_expose:
+            pins[origin] = line
+        elif between.bit_count() == 1 and not could_expose:
+            blockers.add(chess.square_name(chess.lsb(between)))
+        if between:
+            # Both a pin and a hidden obstruction also defeat a longer
+            # slide from the same square through the refused destination.
+            paths[origin] = paths.get(origin, 0) | chess.BB_SQUARES[target]
+    return pins, paths, blockers
+
+
 def check_responses(message: str, pieces: dict[str, str], actions: list[str]) -> list[str]:
     """Narrow a public check to possible escapes, captures and interpositions."""
     king = next((square for square, piece in pieces.items() if piece == "k"), None)
@@ -398,7 +439,9 @@ def fallback_rank(state: dict, rejected: set[str]) -> list[str]:
     # Pending journal entries suppress resubmission but prove no occupancy.
     refused = ongoing_rejections(state)
     pushes, empty = _pawn_targets(state, refused)
-    blockers = set(pushes.values())
+    pins, paths, piece_blockers = _piece_refusals(state, refused)
+    pawn_blockers = set(pushes.values())
+    blockers = pawn_blockers | piece_blockers
     # Changing the promotion piece can't fix the path or leave the king safer.
     refused_promotions = {action[:4] for action in refused if len(action) == 5}
     blocked_squares = sum(chess.BB_SQUARES[chess.parse_square(square)] for square in blockers)
@@ -411,13 +454,16 @@ def fallback_rank(state: dict, rejected: set[str]) -> list[str]:
         origin, target = action[:2], action[2:4]
         if pieces.get(origin) == "p" and origin[0] != target[0] and target in empty:
             return True
-        if not blockers:
+        if not blockers and origin not in pins and origin not in paths:
             return False
         if action[1] == "@":
             return target in blockers
         if pieces.get(origin) == "p" and origin[0] == target[0] and target in blockers:
             return True
-        return bool(chess.between(chess.parse_square(origin), chess.parse_square(target)) & blocked_squares)
+        square = chess.parse_square(target)
+        if origin in pins and not pins[origin] & chess.BB_SQUARES[square]:
+            return True
+        return bool(chess.between(chess.parse_square(origin), square) & (blocked_squares | paths.get(origin, 0)))
 
     def score(action: str) -> tuple[int, str]:
         if action == "ask_any":
@@ -428,9 +474,9 @@ def fallback_rank(state: dict, rejected: set[str]) -> list[str]:
             return (centrality - 2, action)
         origin = action[:2]
         piece = pieces.get(origin)
-        # Favor a pawn taking a known blocker. Leave more expensive trades
-        # to the model because the identity and defenders are still unknown.
-        opportunity = target == recapture_square or (piece == "p" and target in blockers)
+        # Preserve the existing pawn-push preference. A refused slide
+        # only rules out impossible options, keeping the remaining order.
+        opportunity = target == recapture_square or (piece == "p" and target in pawn_blockers)
         value = 12 if opportunity else 0
         if len(action) == 5:
             value += 22 if action.endswith("q") else 16
@@ -450,7 +496,7 @@ def fallback_rank(state: dict, rejected: set[str]) -> list[str]:
         return (value, action)
 
     actions = [action for action in permitted(state) if action not in rejected]
-    if blockers or empty or refused_promotions:
+    if pins or paths or blockers or empty or refused_promotions:
         actions = [action for action in actions if not blocked(action)] or actions
     return sorted(check_responses(message, pieces, actions), key=score, reverse=True)
 
@@ -483,7 +529,13 @@ def model_context(
         "lessons": lessons,
         "available_attempts": attempts,
     }
-    blockers, empty = _pawn_targets(state, ongoing_rejections(state))
+    refused = ongoing_rejections(state)
+    blockers, empty = _pawn_targets(state, refused)
+    pins, _, piece_blockers = _piece_refusals(state, refused)
+    if pins:
+        context["pinned_pieces_this_turn"] = sorted(pins)
+    if piece_blockers:
+        context["confirmed_slider_blockers"] = sorted(piece_blockers)
     contingencies = {}
     for push, square in pawn_push_targets(state, attempts).items():
         if square in empty:
