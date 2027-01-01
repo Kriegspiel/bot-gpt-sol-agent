@@ -18,6 +18,7 @@ class KingPlan:
     attempts: list[str]
     mate_in: int | None
     promotion: dict | None = None
+    reply_comparison: dict | None = None
 
     def hint(self) -> dict:
         hint = {"possible_count": len(self.squares)}
@@ -25,6 +26,8 @@ class KingPlan:
             hint["possible_squares"] = [chess.square_name(sq) for sq in sorted(self.squares)]
         if self.promotion:
             hint["promotion_comparison"] = self.promotion
+        if self.reply_comparison:
+            hint["reply_comparison"] = self.reply_comparison
         return hint
 
 
@@ -40,15 +43,18 @@ def _matches_check(board: chess.Board, square: int, message: str) -> bool:
         return False
     if attackers & board.knights:
         return "Check by knight" in message or "Knight check" in message
-    if attackers & chess.BB_RANKS[chess.square_rank(square)]:
-        return "Check on rank" in message
-    if attackers & chess.BB_FILES[chess.square_file(square)]:
-        return "Check on file" in message
+    return _line_check(square, chess.lsb(attackers)) in message
+
+
+def _line_check(square: int, attacker: int) -> str:
     file, rank = chess.square_file(square), chess.square_rank(square)
-    attacker = chess.lsb(attackers)
+    if chess.square_rank(attacker) == rank:
+        return "Check on rank"
+    if chess.square_file(attacker) == file:
+        return "Check on file"
     rising = chess.square_file(attacker) - file == chess.square_rank(attacker) - rank
     is_long = rising == ((file < 4) == (rank < 4))
-    return ("Check on long diagonal" if is_long else "Check on short diagonal") in message
+    return "Check on long diagonal" if is_long else "Check on short diagonal"
 
 
 def _checked_positions(board: chess.Board, message: str) -> Iterator[chess.Board]:
@@ -661,11 +667,17 @@ def king_plan(
     safe_coverage = set()
     protected_alternative = False
     exposed = set()
+    compare_replies = (
+        not refused and len(positions) > 1 and board.occupied.bit_count() == 2
+        and bool(board.queens or board.rooks)
+    )
+    next_counts = {}
     for action in attempts:
         if action == "ask_any":
             continue  # There is no enemy unit a pawn can legally capture.
         move = chess.Move.from_uci(action)
         legal = set()
+        destinations = {}
         mates = draws = losses = mobility = taken = 0
         for square, position in positions.items():
             if not position.is_legal(move):
@@ -673,6 +685,13 @@ def king_plan(
             legal.add(square)
             position.push(move)
             replies = list(position.legal_moves)
+            if compare_replies:
+                # With only our major and king left, any check is a
+                # single line check. The same notice can fit several
+                # origins, and their king replies can overlap.
+                checkers = position.checkers_mask()
+                notice = _line_check(square, chess.lsb(checkers)) if checkers else "quiet"
+                destinations.setdefault(notice, set()).update(reply.to_square for reply in replies)
             if move.promotion in (chess.BISHOP, chess.KNIGHT) and position.is_insufficient_material():
                 draws += 1
             elif not replies:
@@ -695,6 +714,8 @@ def king_plan(
             scores[action] = (-draws, mates, -losses, len(legal), -mobility)
             if move.promotion == chess.QUEEN:
                 queen_captures[action] = taken
+            if destinations and not (draws or mates or losses) and legal == positions.keys():
+                next_counts[action] = {notice: len(squares) for notice, squares in destinations.items()}
     if not scores:
         return None
 
@@ -724,11 +745,26 @@ def king_plan(
                 continue
             if _common_finish(positions, chess.Move.from_uci(action), deadline, now):
                 return KingPlan(state["move_number"], squares, [action], 2)
+    first = ranked[0]
+    if first in next_counts and min(next_counts[first].values()) >= len(positions):
+        # Prefer a smaller worst case only when the current choice
+        # cannot narrow the set under any possible announcement.
+        best = min((a for a in ranked if a in next_counts), key=lambda a: max(next_counts[a].values()))
+        if max(next_counts[best].values()) < len(positions):
+            ranked.remove(best)
+            ranked.insert(0, best)
+            comparison = {
+                "possible_after_reply": {best: next_counts[best], first: next_counts[first]},
+                "total_king_replies": {a: -scores[a][4] for a in (best, first)},
+                "note": "Possible king squares after each announcement and a reply. Fewer locations can still"
+                        " leave the king more legal moves.",
+            }
+            return KingPlan(state["move_number"], squares, ranked, None, reply_comparison=comparison)
+
     # A promoted bishop is just as capturable as a queen on the same
     # square, even though taking it does not count as a major loss.
     # The queen covers every bishop line. Check for stalemate before
     # using the extra control and keep the model's alternatives available.
-    first = ranked[0]
     if len(first) == 5 and first.endswith("b"):
         queen = first[:4] + "q"
         if queen in ranked and not scores[queen][0] and queen_captures[queen] < scores[queen][3]:
