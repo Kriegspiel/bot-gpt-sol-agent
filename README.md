@@ -182,6 +182,24 @@ restart the runner rebuilds a conservative set from the current player view.
 The model receives the count and, for up to ten possibilities, the squares.
 Regular lesson searches include a cue about avoiding stalemate.
 
+With only a king and one rook or queen against a lone king, the runner
+compares how much the next referee announcement could reveal. For each
+move it groups possible king replies by the announced check direction
+or absence of check. Several replies can reach the same square. The
+runner counts each destination once per announcement.
+
+If the leading fallback cannot narrow the current set under any
+announcement, the runner looks for a move that narrows it under every
+announcement. It prefers the smallest worst-case set. Both moves must
+be legal for every tracked location and allow no immediate capture,
+mate or stalemate. Verified finishes take priority. A referee refusal
+disables the comparison for the rest of that turn.
+
+The planner sees both forecasts and total reply counts in
+`opponent_king_hypotheses.reply_comparison`. The comparison keeps
+all options available and leaves the model's chosen order intact.
+Locating the king more precisely can still give it more legal moves.
+
 The runner tests available moves locally against each possible king using
 `chess`. It excludes moves that can stalemate when safer alternatives cover
 every possible king location. When those locations fit within one 3×3

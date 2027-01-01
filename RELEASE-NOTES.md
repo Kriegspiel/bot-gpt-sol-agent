@@ -1,5 +1,15 @@
 # Release notes
 
+## 1.24.0 — Use check announcements to narrow a lone king's location
+
+- When Sol has only a king and one rook or queen, count distinct king
+  destinations after each possible check announcement or quiet move.
+  Show the planner how to narrow the search even when the opposing king
+  would have more legal moves.
+- Change the first fallback only if it cannot narrow the set and a
+  safe alternative always does. Preserve model choices, verified
+  finishes, the turn deadline and request limits.
+
 ## 1.23.0 — Check a rook backup against private king refusals
 
 - In quiet Wild 16 endings, use two refused king steps to detect when
