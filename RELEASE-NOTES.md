@@ -1,5 +1,14 @@
 # Release notes
 
+## 1.22.0 — Compare attacks by connected rooks and queens
+
+- After a quiet slide and reply, show the planner how another major
+  piece guarding the first could threaten mate. Compare the possible
+  king squares and flag stalemate risk before reversing the slide.
+- Keep the comparison advisory. It uses the existing first request,
+  preserves the fallback order and expires after an attempt. Hidden
+  defenders can still block an attack or give mate.
+
 ## 1.21.0 — Keep mating ideas through one quiet turn
 
 - After a noncapturing check and a quiet reply, let the planner use

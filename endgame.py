@@ -292,7 +292,7 @@ def _checking_line(state: dict) -> list[dict]:
 def _king_steps(
     board: chess.Board, moves: list[dict], pawn: int | None = None, *, other_defender: bool = True,
 ) -> dict[int, chess.Board]:
-    """Rewind the visible moves, then trace replies consistent with both announcements."""
+    """Rewind the visible moves, then trace replies consistent with the announcements."""
     if pawn is not None:
         board = board.copy(stack=False)
         board.set_piece_at(pawn, chess.Piece(chess.PAWN, not board.turn))
@@ -329,34 +329,11 @@ def _king_steps(
     return positions
 
 
-def mating_followups(state: dict, attempts: list[str]) -> dict:
-    """Conditional mates if the king stepped away and other enemy pieces stay out of play."""
-    opponent = "black" if state["your_color"] == "white" else "white"
-    if (
-        state["rule_variant"] in {"rand", "crazykrieg"}
-        or state["material_summary"][opponent].get("pieces_remaining") not in (2, 3)
-        or last_opponent_move(state) != "Opponent move — Move complete"
-    ):
-        return {}
-    moves = _checking_line(state)
-    if not moves:
-        return {}
-    board = chess.Board(state["your_fen"])
-    if not board.kings or not (board.queens or board.rooks) or board.occupied_co[not board.turn]:
-        return {}
-
-    positions = _king_steps(board, moves)
-    blocks = {}
-    double_push = False
-    if board.pawns and positions:
-        # A stationary pawn leaves only the king to move unless there
-        # is a third piece that could have made the quiet reply.
-        other_defender = state["material_summary"][opponent]["pieces_remaining"] == 3
-        for target, push in _refused_pushes(state, board, include_double=True).items():
-            if not chess.BB_SQUARES[target] & chess.BB_BACKRANKS:
-                double_push |= chess.parse_square(push[2:4]) != target
-                blocks[target] = _king_steps(board, moves, target, other_defender=other_defender)
-
+def _mating_candidates(
+    board: chess.Board, positions: dict[int, chess.Board], attempts: list[str],
+    blocks: dict[int, dict[int, chess.Board]],
+) -> list[dict]:
+    """Compare mating nets, excluding any that offer a major to the projected king."""
     hints = []
     for action in attempts:
         if action == "ask_any":
@@ -411,6 +388,101 @@ def mating_followups(state: dict, attempts: list[str]) -> dict:
         -len(h["mates_on"]) - len(h.get("mate_if_blocked", {})),
         len(h["stalemates_on"]), not h["supported"], -h["checks"], -len(h["mates_on"]),
     ))
+    return hints
+
+
+def connected_major_attacks(state: dict, attempts: list[str]) -> dict:
+    """Suggest a partner's attack after a quiet slide, without changing fallback."""
+    opponent = "black" if state["your_color"] == "white" else "white"
+    if (
+        state["rule_variant"] in {"rand", "crazykrieg"}
+        or state["material_summary"][opponent].get("pieces_remaining") not in (2, 3, 4)
+        or last_opponent_move(state) != "Opponent move — Move complete"
+    ):
+        return {}
+    last = _last_own_move(state)
+    action = last.get("move_uci", "")
+    if (
+        last.get("kind") != "move" or last.get("message") != "Move attempt — Move complete"
+        or not MOVE_ATTEMPT.fullmatch(action) or len(action) != 4
+    ):
+        return {}
+    board = chess.Board(state["your_fen"])
+    king = board.king(board.turn)
+    target = chess.parse_square(action[2:])
+    if (
+        king is None or board.occupied_co[not board.turn]
+        or board.piece_type_at(target) not in (chess.ROOK, chess.QUEEN)
+    ):
+        return {}
+    partners = board.attackers_mask(board.turn, target) & (board.queens | board.rooks)
+    # Avoid moving a piece that directly covers our king at the edge.
+    if chess.BB_SQUARES[king] & (chess.BB_BACKRANKS | chess.BB_FILE_A | chess.BB_FILE_H):
+        partners &= ~board.attackers_mask(board.turn, king)
+    if not partners:
+        return {}
+    origins = {chess.square_name(sq) for sq in chess.scan_forward(partners)}
+    choices = [move for move in attempts if move[:2] in origins]
+    if not choices:
+        return {}
+    positions = _king_steps(board, [last])
+    ideas = []
+    covered = set()
+    for hint in _mating_candidates(board, positions, choices, {}):
+        # Without a check to locate the king, require multiple mating
+        # squares. An unsupported slide should have no intervening square.
+        move = chess.Move.from_uci(hint["attempt"])
+        if not hint["supported"] and chess.between(move.from_square, move.to_square):
+            continue
+        if len(hint["mates_on"]) < 2 or covered.issuperset(hint["mates_on"]):
+            continue
+        ideas.append(hint)
+        covered.update(hint["mates_on"])
+        if len(ideas) == 3:
+            break
+    if not ideas:
+        return {}
+    return {
+        "last_slide": action,
+        "assumption": (
+            "Before reversing this slide, compare attacks by its partner. "
+            "These assume clear lines after two quiet moves. The king could be elsewhere. "
+            "Hidden defenders can block, capture or give mate."
+        ),
+        "king_destinations_tested": len(positions),
+        "moves": ideas,
+    }
+
+
+def mating_followups(state: dict, attempts: list[str]) -> dict:
+    """Conditional mates if the king stepped away and other enemy pieces stay out of play."""
+    opponent = "black" if state["your_color"] == "white" else "white"
+    if (
+        state["rule_variant"] in {"rand", "crazykrieg"}
+        or state["material_summary"][opponent].get("pieces_remaining") not in (2, 3)
+        or last_opponent_move(state) != "Opponent move — Move complete"
+    ):
+        return {}
+    moves = _checking_line(state)
+    if not moves:
+        return {}
+    board = chess.Board(state["your_fen"])
+    if not board.kings or not (board.queens or board.rooks) or board.occupied_co[not board.turn]:
+        return {}
+
+    positions = _king_steps(board, moves)
+    blocks = {}
+    double_push = False
+    if board.pawns and positions:
+        # A stationary pawn leaves only the king to move unless there
+        # is a third piece that could have made the quiet reply.
+        other_defender = state["material_summary"][opponent]["pieces_remaining"] == 3
+        for target, push in _refused_pushes(state, board, include_double=True).items():
+            if not chess.BB_SQUARES[target] & chess.BB_BACKRANKS:
+                double_push |= chess.parse_square(push[2:4]) != target
+                blocks[target] = _king_steps(board, moves, target, other_defender=other_defender)
+
+    hints = _mating_candidates(board, positions, attempts, blocks)
     if not hints:
         return {}
     assumption = "If the king moved and other enemy pieces do not interfere. Hidden defenses can change the result."
