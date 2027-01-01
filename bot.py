@@ -198,6 +198,9 @@ class Player:
         # attempt available and let the model choose the actual plan.
         if not self.followups:
             return attempts
+        # An older, conditional mate should not displace a leading promotion.
+        if self.followups.get("quiet_turn_since_check") and len(attempts[0]) == 5:
+            return attempts
         # A mate requiring a suspected blocker earns priority only if
         # the move gives check against every clear-board king position.
         preferred = [
