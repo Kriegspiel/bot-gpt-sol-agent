@@ -276,6 +276,53 @@ def guarded_major_alternative(state: dict, attempts: list[str]) -> str | None:
     return slides[0]
 
 
+def rook_blocker_capture(state: dict, backup: str, attempts: list[str], rejected: set[str]) -> str | None:
+    """Before an exposed rook sidestep, try taking the piece it failed to cross."""
+    if (
+        state["rule_variant"] != "wild16" or bare_king_ending(state)
+        or last_opponent_move(state) != "Opponent move — Move complete"
+        or "check" in (_last_own_move(state).get("message") or "").lower()
+        or not rejected or rejected != ongoing_rejections(state)
+        or backup not in attempts or len(backup) != 4 or not MOVE_ATTEMPT.fullmatch(backup)
+    ):
+        return None
+    board = chess.Board(state["your_fen"])
+    king = board.king(board.turn)
+    source, target = chess.parse_square(backup[:2]), chess.parse_square(backup[2:])
+    step = 8 if board.turn else -8
+    if (
+        king is None or board.piece_type_at(source) != chess.ROOK
+        or chess.square_rank(source) != chess.square_rank(target) or abs(source - target) != 1
+        or not board.is_pseudo_legal(chess.Move(source, target)) or not 0 <= source + 2 * step < 64
+    ):
+        return None
+    # Only confirmed forward slides on this file, including the two-step.
+    # A pin also defeats the one-step move. Otherwise it takes the blocker,
+    # which could be a pawn attacking the planned landing.
+    square = source + step
+    capture = backup[:2] + chess.square_name(square)
+    two_steps = backup[:2] + chess.square_name(source + 2 * step)
+    if capture not in attempts or capture in rejected or two_steps not in rejected:
+        return None
+    for action in rejected:
+        if len(action) != 4 or action[:3] != capture[:3] or not MOVE_ATTEMPT.fullmatch(action):
+            return None
+        end = chess.parse_square(action[2:])
+        if (end - source) * step <= 0 or not board.is_pseudo_legal(chess.Move(source, end)):
+            return None
+    # Moving the rook may uncover its own defender. Preserve a supported
+    # backup or one that covers more squares around our king.
+    sidestep = board.copy(stack=False)
+    sidestep.push(chess.Move(source, target))
+    if sidestep.is_attacked_by(board.turn, target):
+        return None
+    board.push(chess.Move(source, square))
+    around = chess.BB_KING_ATTACKS[king]
+    if (board.attacks_mask(square) & around).bit_count() < (sidestep.attacks_mask(target) & around).bit_count():
+        return None
+    return capture
+
+
 def guarded_rook_probe(state: dict, backup: str, attempts: list[str], rejected: set[str]) -> str | None:
     """Try sliding through a square our king could not enter in a quiet Wild 16 ending."""
     side = state["your_color"]

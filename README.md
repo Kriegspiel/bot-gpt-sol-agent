@@ -177,6 +177,23 @@ attempts, uncertain journal entries and destinations the king already
 tried. The probe can cost an extra private refusal or allow a hidden
 mating reply. An uncertain submission ends the attempt loop.
 
+After a quiet Wild 16 reply, a refused two-square rook advance means
+there may be a blocker on the first square. A pawn there would attack
+either one-square sidestep. If the next cached choice is such a sidestep,
+the runner can try advancing one square first. It only does this when
+all confirmed refusals were forward slides by that rook on the same file.
+A legal advance captures the blocker. A pin can also explain the refusal,
+in which case the extra attempt costs a private refusal and Sol rechecks
+the original backup.
+
+This `rook_blocker_capture` needs four seconds left to act. Sol skips
+checks, captures announced on the preceding reply, lone kings and
+unconfirmed attempts. It keeps the sidestep if a visible defender would
+guard the rook after the move or if the rook would cover more squares
+around its king. Hidden pieces can still make the sidestep a better
+capture or the only defense against mate. Fresh plans and request limits
+stay unchanged.
+
 When the opponent has a king and one other piece, a single check identifies
 that piece as the checker. If the runner has a rook or queen, it tests the
 offered attempts against all placements consistent with its own pieces and
