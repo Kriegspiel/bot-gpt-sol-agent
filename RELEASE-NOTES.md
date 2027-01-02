@@ -1,5 +1,14 @@
 # Release notes
 
+## 1.28.0 — Protect the last major piece on Berkeley fallback
+
+- Show the planner which slides keep the last queen or rook beside its
+  king when both sides have two pieces left. Keep the model's ranking.
+- With four seconds to act, prefer a one-square guarded fallback over
+  an exposed slide that cannot mate. Skip edge kings, checks, announced
+  captures and mating follow-ups. A pin can cost a public refusal.
+  Recheck the scoresheet before choosing the next fallback locally.
+
 ## 1.27.0 — Check for stalemate against a blocked pawn
 
 - In Cincinnati and Wild 16, show the planner which moves might stalemate

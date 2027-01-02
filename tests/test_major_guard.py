@@ -58,10 +58,10 @@ class MajorGuardTests(unittest.TestCase):
         view["referee_turns"][0]["white"][0]["message"] += " · Check on file"
         self.assertIsNone(guarded_major_alternative(view, view["allowed_moves"]))
 
-    def test_only_wild16_with_two_pieces_each_and_an_adjacent_major(self):
+    def test_only_wild16_and_berkeley_with_two_pieces_each_and_an_adjacent_major(self):
         for variant in SUPPORTED_VARIANTS:
             view = ending(variant=variant)
-            self.assertEqual(bool(guarded_major_slides(view, view["allowed_moves"])), variant == "wild16")
+            self.assertEqual(bool(guarded_major_slides(view, view["allowed_moves"])), variant in {"wild16", "berkeley"})
         for side in ("black", "white"):
             for count in (1, 3, None):
                 view = ending()
