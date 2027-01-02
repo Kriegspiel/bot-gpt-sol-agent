@@ -1,5 +1,14 @@
 # Release notes
 
+## 1.27.0 — Check for stalemate against a blocked pawn
+
+- In Cincinnati and Wild 16, show the planner which moves might stalemate
+  a king and a blocked last pawn. Compare up to three alternatives
+  that could give mate without offering a major piece in those positions.
+- Keep the model's choice. A hidden move or promotion can undo the
+  assumption. Change only a flagged first fallback and discard incomplete
+  comparisons within the turn's existing clock and request limits.
+
 ## 1.26.0 — Check an exposed rook backup in Wild 16
 
 - After a refused two-square forward slide, try taking the possible

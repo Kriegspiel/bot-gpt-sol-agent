@@ -128,6 +128,24 @@ a leading promotion in place. The model retains every available choice.
 Hints expire after the first attempt. The search skips castling, RAND,
 CrazyKrieg and turns with less than half a second left to act.
 
+In Cincinnati and Wild 16, two remaining enemy pieces and seven captured
+pawns can mean a king and a blocked pawn. After a quiet enemy reply with
+no check on either move and no pawn captures available on either turn,
+`blocked_pawn_warning` tests a stationary pawn in front of each of our
+pawns and a quiet step by the king. It counts the resulting positions,
+without assigning probabilities. The pawn might have moved or promoted.
+
+The planner sees attempts that could stalemate and never mate in those
+positions, plus up to three alternatives. Each alternative mates in at
+least one position, works legally in all of them and never stalemates
+or immediately offers the mover, a rook or a queen for capture. A different
+hidden layout can defeat the idea or make a flagged move win. Sol keeps
+the model's plan. If the first local fallback is flagged, the runner can
+try the leading alternative and record `blocked_pawn_alternative`.
+This comparison runs only before the first attempt and defers to existing
+mating follow-ups. It stops after 150 ms or sooner to preserve time for
+planning and submission. Unfinished comparisons are discarded.
+
 After a quiet rook or queen slide and a quiet reply, the planner can
 also compare attacks by another rook or queen guarding the moved piece.
 With two to four enemy pieces left, `connected_major_attacks` shows up

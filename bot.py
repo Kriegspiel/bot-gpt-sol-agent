@@ -18,8 +18,8 @@ import requests
 
 from clock_policy import MIN_PLAY_REQUEST_SECONDS, reasoning_for
 from endgame import (
-    KingPlan, blocker_pressure, connected_major_attacks, guarded_major_alternative, guarded_major_slides,
-    guarded_rook_probe, king_plan, last_checker_capture, mating_followups, rook_blocker_capture,
+    KingPlan, blocked_pawn_warning, blocker_pressure, connected_major_attacks, guarded_major_alternative,
+    guarded_major_slides, guarded_rook_probe, king_plan, last_checker_capture, mating_followups, rook_blocker_capture,
 )
 from memory import MemoryStore
 from play import (
@@ -239,6 +239,13 @@ class Player:
             # A continuation is valid only among the newly permitted replies.
             ranked = [attempt for attempt in ranked if attempt in candidates]
             mate_in = self.king_plan and self.king_plan.mate_in
+            warning = {}
+            if not rejected and not self.model_calls and not self.king_plan and not self.followups:
+                now = self.now()
+                deadline = min(now + 0.15, budget.act_until - 0.5)
+                if budget.model_until - now > MIN_PLAY_REQUEST_SECONDS:
+                    deadline = min(deadline, budget.model_until - MIN_PLAY_REQUEST_SECONDS - 0.1)
+                warning = blocked_pawn_warning(state, candidates, deadline=deadline, now=self.now)
             model_seconds = budget.model_until - self.now()
             rationale = ""
             beliefs = None
@@ -275,6 +282,8 @@ class Player:
                     context["mating_followups"] = self.followups
                 elif not rejected and (attacks := connected_major_attacks(state, candidates)):
                     context["connected_major_attacks"] = attacks
+                if warning:
+                    context["blocked_pawn_warning"] = warning
                 if not rejected and (pressure := blocker_pressure(state, candidates)):
                     context["blocker_pressure"] = pressure
                 if not rejected and (slides := guarded_major_slides(state, candidates)):
@@ -308,6 +317,12 @@ class Player:
                         or ongoing_rejections(state) != ongoing_rejections(before)
                     ):
                         ranked = []
+                        warning = {}
+                    if warning and (
+                        state["referee_turns"] != before["referee_turns"]
+                        or state["material_summary"] != before["material_summary"]
+                    ):
+                        warning = {}
                     rejected.update(ongoing_rejections(state))
                     candidates = self.candidates(state, rejected)
                     if not candidates:
@@ -317,6 +332,13 @@ class Player:
             # On a fresh turn try at most one guarded slide from this plan.
             # A private refusal leaves the original order for the next pass.
             choices = ranked or candidates
+            # A hidden promotion can invalidate the pawn hypothesis.
+            # Change only a fallback, and only if the alternative is still listed.
+            pawn_finish = None
+            if warning and not ranked and choices[0] in warning["stalemate_risks"]:
+                alternative = warning["alternatives"][0]["attempt"]
+                if alternative in choices:
+                    pawn_finish = alternative
             guarded = None
             if not probe and not rejected and budget.act_until - self.now() >= 0.5:
                 guarded = guarded_major_alternative(state, choices)
@@ -335,7 +357,7 @@ class Player:
                             blocker_capture = rook_blocker_capture(state, ranked[0], candidates, rejected)
                     elif reasoning is not None and not rejected:
                         pawn_capture = pawn_capture_alternative(state, ranked)
-            action = probe or guarded or rook_probe or blocker_capture or pawn_capture or choices[0]
+            action = probe or guarded or rook_probe or blocker_capture or pawn_capture or pawn_finish or choices[0]
             if ranked and beliefs is not None and not guarded and not pawn_capture:
                 self.beliefs = beliefs
             remaining = min(budget.act_until - self.now(), clock_seconds(state, sampled_at, self.now()))
@@ -358,6 +380,8 @@ class Player:
                 decision["reason"] = "mate_within_two_moves"
             elif probe:
                 decision["reason"] = "checker_capture_probe"
+            elif pawn_finish:
+                decision["reason"] = "blocked_pawn_alternative"
             if guarded:
                 decision.update(reason="guarded_major_alternative", rationale="")
             if pawn_capture:
