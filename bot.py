@@ -19,7 +19,7 @@ import requests
 from clock_policy import MIN_PLAY_REQUEST_SECONDS, reasoning_for
 from endgame import (
     KingPlan, blocker_pressure, connected_major_attacks, guarded_major_alternative, guarded_major_slides,
-    guarded_rook_probe, king_plan, last_checker_capture, mating_followups,
+    guarded_rook_probe, king_plan, last_checker_capture, mating_followups, rook_blocker_capture,
 )
 from memory import MemoryStore
 from play import (
@@ -321,6 +321,7 @@ class Player:
             if not probe and not rejected and budget.act_until - self.now() >= 0.5:
                 guarded = guarded_major_alternative(state, choices)
             rook_probe = None
+            blocker_capture = None
             pawn_capture = None
             if ranked:
                 now = self.now()
@@ -330,19 +331,23 @@ class Player:
                     # refuses the alternative and confirms the same turn.
                     if reasoning is None and rejected:
                         rook_probe = guarded_rook_probe(state, ranked[0], candidates, rejected)
+                        if not rook_probe:
+                            blocker_capture = rook_blocker_capture(state, ranked[0], candidates, rejected)
                     elif reasoning is not None and not rejected:
                         pawn_capture = pawn_capture_alternative(state, ranked)
-            action = probe or guarded or rook_probe or pawn_capture or choices[0]
+            action = probe or guarded or rook_probe or blocker_capture or pawn_capture or choices[0]
             if ranked and beliefs is not None and not guarded and not pawn_capture:
                 self.beliefs = beliefs
             remaining = min(budget.act_until - self.now(), clock_seconds(state, sampled_at, self.now()))
             if remaining <= 0 or stop.is_set():
                 return
             rejected.add(action)
-            source = "model" if ranked and not rook_probe else "fallback"
+            source = "model" if ranked and not (rook_probe or blocker_capture) else "fallback"
             decision = {"source": source, "rationale": rationale if ranked else ""}
             if rook_probe:
                 decision.update(reason="guarded_rook_probe", rationale="")
+            elif blocker_capture:
+                decision.update(reason="rook_blocker_capture", rationale="")
             elif ranked and reasoning is not None:
                 decision.update(reasoning_effort=reasoning[0], budget_seconds=round(model_seconds, 2))
             elif ranked:

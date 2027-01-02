@@ -1,5 +1,15 @@
 # Release notes
 
+## 1.26.0 — Check an exposed rook backup in Wild 16
+
+- After a refused two-square forward slide, try taking the possible
+  blocker before an unguarded sidestep that a pawn there could punish.
+  A pin can explain the refusal. Keep the planned backup if it remains
+  available after the private probe.
+- Preserve supported sidesteps and moves that cover more squares
+  around the king. Skip checks, announced captures, fresh model choices
+  and short clocks. A hidden capture or mating threat can still be missed.
+
 ## 1.25.0 — Check Berkeley pawn plans against earlier refusals
 
 - Show the planner which one-square pawn pushes failed on at least two
