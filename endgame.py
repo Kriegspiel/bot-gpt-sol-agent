@@ -228,11 +228,13 @@ def blocker_pressure(state: dict, attempts: list[str]) -> dict:
 def guarded_major_slides(state: dict, attempts: list[str]) -> list[str]:
     """Moves keeping our last rook or queen under king protection in a quiet ending."""
     if (
-        state["rule_variant"] != "wild16"
+        state["rule_variant"] not in {"wild16", "berkeley"}
         or any(state["material_summary"][side].get("pieces_remaining") != 2 for side in ("white", "black"))
         or last_opponent_move(state) != "Opponent move — Move complete"
-        or "check" in (_last_own_move(state).get("message") or "").lower()
     ):
+        return []
+    message = _last_own_move(state).get("message") or ""
+    if "check" in message.lower() or (state["rule_variant"] == "berkeley" and not message):
         return []
     board = chess.Board(state["your_fen"])
     king = board.king(board.turn)
@@ -249,9 +251,10 @@ def guarded_major_slides(state: dict, attempts: list[str]) -> list[str]:
     ]
 
 
-def guarded_major_alternative(state: dict, attempts: list[str]) -> str | None:
+def guarded_major_alternative(state: dict, attempts: list[str], *, fallback: bool = False) -> str | None:
     """Try a supported slide from this plan before an exposed slide that cannot mate."""
-    if len(attempts) < 2:
+    public = state["rule_variant"] == "berkeley"
+    if len(attempts) < 2 or (public and not fallback):
         return None
     slides = guarded_major_slides(state, attempts)
     if not slides or attempts[0] in slides or attempts[0][:2] != slides[0][:2]:
@@ -261,6 +264,21 @@ def guarded_major_alternative(state: dict, attempts: list[str]) -> str | None:
     # capture. Leave the choice to the planner in that case.
     if board.kings & (chess.BB_BACKRANKS | chess.BB_FILE_A | chess.BB_FILE_H):
         return None
+
+    if public:
+        # A one-step slide cannot hit an intervening blocker. A pin can
+        # still cause a public refusal. Prefer a landing where the enemy
+        # king has fewer nearby squares from which to prevent recapture.
+        origin = chess.parse_square(slides[0][:2])
+        adjacent = chess.BB_KING_ATTACKS[origin]
+        slides = [a for a in slides if adjacent & chess.BB_SQUARES[chess.parse_square(a[2:])]]
+        if not slides:
+            return None
+        # Only adjacent attacks by the major are guaranteed unobstructed.
+        excluded = board.occupied | chess.BB_KING_ATTACKS[chess.lsb(board.kings)] | (
+            adjacent & board.attacks_mask(origin)
+        )
+        slides.sort(key=lambda a: (chess.BB_KING_ATTACKS[chess.parse_square(a[2:])] & ~excluded).bit_count())
 
     # Preserve any possible mate. An adjacent king could take the unguarded
     # checker. At greater distance the other enemy piece can occupy at most

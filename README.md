@@ -162,14 +162,14 @@ leave fallback in its original order and keep every attempt available.
 The comparison runs only for the first plan, when there are no
 `mating_followups`. It skips RAND and CrazyKrieg.
 
-In Wild 16 with two pieces per side, a king can protect its last rook or
+In Berkeley and Wild 16 with two pieces per side, a king can protect its last rook or
 queen from capture by the opposing king. After a quiet enemy reply, the
 model receives `last_major_support` listing moves that keep an adjacent
 rook or queen beside its king. The runner skips this advice after giving
 check and after any attempt this turn. For a king on the edge the list
 is advisory only. A hidden piece can still capture, sometimes with mate.
 
-With the king away from the edge and at least half a second left to act,
+In Wild 16, with the king away from the edge and at least half a second left to act,
 the runner can try a guarded move first. It must be in the refreshed model
 plan, or in the fallback list when there is no plan. The original first
 choice must move the same piece away from its king and have no possible
@@ -178,6 +178,20 @@ mate even if the other enemy piece blocks an escape. The runner records
 refusal restores the order of the remaining attempts. An uncertain
 submission ends the attempt loop. This preference can miss an unannounced
 capture, and proximity to the king does not guarantee a legal recapture.
+
+Berkeley keeps the model's ordering. Only a fresh local fallback can
+switch to a guarded slide. The same edge and possible-mate exclusions
+apply. Sol also skips mating follow-ups and requires at least four
+seconds to act. A substitute must move just one square, so no hidden
+piece can block its path. Sol prefers landings with fewer nearby squares
+where the opposing king could prevent a recapture. It excludes squares
+occupied by our pieces or attacked by our king or directly adjacent major.
+
+The journal records `guarded_major_alternative`. A pin can still cause
+a public refusal. Sol checks the refreshed scoresheet before choosing
+the next fallback locally, without another model request for that retry.
+Uncertain submissions stop the loop. The guard can miss a capture or a
+check and cannot guarantee a safe exchange.
 
 In a quiet Wild 16 ending with just our king and rook against two or
 three pieces, the runner also checks cached backups after private

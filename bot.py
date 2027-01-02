@@ -230,6 +230,7 @@ class Player:
         rejected = self.memory.tried_actions(self.game_id, journal_key)
         self.memory.record_observation(self.game_id, state)
         ranked = []
+        resume_fallback = False
         while not stop.is_set() and turn_key(state) == expected:
             rejected.update(ongoing_rejections(state))
             candidates = self.candidates(state, rejected)
@@ -252,7 +253,7 @@ class Player:
             reasoning = None
             # Leave time for a submission and refresh before asking for a plan.
             # Recheck the original deadline after each refusal.
-            needs_plan = not ranked and not mate_in and self.model_calls < 2
+            needs_plan = not resume_fallback and not ranked and not mate_in and self.model_calls < 2
             probe = None
             if needs_plan and self.model_calls == 0 and (
                 model_seconds > MIN_PLAY_REQUEST_SECONDS + MODEL_SUBMISSION_RESERVE_SECONDS
@@ -329,8 +330,7 @@ class Player:
                         return
                     ranked = [attempt for attempt in ranked if attempt in candidates]
 
-            # On a fresh turn try at most one guarded slide from this plan.
-            # A private refusal leaves the original order for the next pass.
+            # On a fresh turn try at most one guarded slide.
             choices = ranked or candidates
             # A hidden promotion can invalidate the pawn hypothesis.
             # Change only a fallback, and only if the alternative is still listed.
@@ -340,8 +340,16 @@ class Player:
                 if alternative in choices:
                     pawn_finish = alternative
             guarded = None
-            if not probe and not rejected and budget.act_until - self.now() >= 0.5:
-                guarded = guarded_major_alternative(state, choices)
+            if not probe and not rejected:
+                now = self.now()
+                if state["rule_variant"] == "berkeley":
+                    # Keep public retries out of the model's plan and
+                    # leave time to refresh after a possible pin.
+                    left = min(budget.act_until - now, clock_seconds(state, sampled_at, now))
+                    if not ranked and not self.followups and left >= MODEL_SUBMISSION_RESERVE_SECONDS:
+                        guarded = guarded_major_alternative(state, choices, fallback=True)
+                elif budget.act_until - now >= 0.5:
+                    guarded = guarded_major_alternative(state, choices)
             rook_probe = None
             blocker_capture = None
             pawn_capture = None
@@ -418,7 +426,12 @@ class Player:
             state, sampled_at = self.poll(timeout=min(1.5, seconds))
             if state["state"] != "active" or turn_key(state) != expected:
                 return
+            # A refused guarded fallback can reveal a pin in Berkeley.
+            # Use it for the next local choice without another request.
+            resume_fallback = bool(guarded and state["rule_variant"] == "berkeley")
             if not confirmed_refusal(before, state, action, answer):
+                if resume_fallback:
+                    return
                 ranked = []
             self.memory.record_observation(self.game_id, state)
 
