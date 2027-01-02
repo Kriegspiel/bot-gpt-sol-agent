@@ -617,6 +617,102 @@ def mating_followups(state: dict, attempts: list[str]) -> dict:
     return result
 
 
+def blocked_pawn_warning(
+    state: dict, attempts: list[str], *, deadline: float, now: Callable[[], float] = time.monotonic,
+) -> dict:
+    """Compare moves if an enemy pawn in front of ours cannot release a stalemate."""
+    opponent = "black" if state["your_color"] == "white" else "white"
+    material = state["material_summary"][opponent]
+    if (
+        state["rule_variant"] not in {"cincinnati", "wild16"}
+        or material.get("pieces_remaining") != 2 or material.get("pawns_captured") != 7
+        or last_opponent_move(state) != "Opponent move — Move complete"
+        or ongoing_rejections(state) or now() >= deadline
+    ):
+        return {}
+    message = _last_own_move(state).get("message")
+    if not message or "check" in message.lower():
+        return {}
+    # Pawn captures on either turn contradict this stationary blockade.
+    for side, number in ((opponent, state["move_number"] // 2), (state["your_color"], full_move_number(state))):
+        notices = [entry.get("message") for row in state["referee_turns"][-2:] if row["turn"] == number
+                   for entry in row[side] if entry.get("kind") == "status"]
+        if notices != ["No pawn captures"]:
+            return {}
+    board = chess.Board(state["your_fen"])
+    if not board.kings or not board.pawns or not (board.rooks | board.queens) or board.occupied_co[not board.turn]:
+        return {}
+    positions = []
+    pawns = []
+    for source in chess.scan_forward(board.pawns):
+        if now() >= deadline:
+            return {}
+        square = source + (8 if board.turn else -8)
+        if (
+            not 8 <= square < 56 or board.piece_at(square)
+            or chess.BB_PAWN_ATTACKS[not board.turn][square] & board.occupied
+        ):
+            continue
+        # A stationary pawn needs a quiet king step. Keep only destinations
+        # with an adjacent empty origin on the same unattacked board.
+        layout = board.copy(stack=False)
+        layout.set_piece_at(square, chess.Piece(chess.PAWN, not board.turn))
+        safe = sum(chess.BB_SQUARES[k] for k in chess.SquareSet(~layout.occupied)
+                   if not layout.is_attacked_by(board.turn, k))
+        destinations = [k for k in chess.scan_forward(safe) if chess.BB_KING_ATTACKS[k] & safe]
+        if destinations:
+            pawns.append(chess.square_name(square))
+        for king in destinations:
+            position = layout.copy(stack=False)
+            position.set_piece_at(king, chess.Piece(chess.KING, not board.turn))
+            positions.append(position)
+    if not positions:
+        return {}
+
+    risks, ideas = [], []
+    for action in attempts:
+        if len(action) != 4 or not MOVE_ATTEMPT.fullmatch(action):
+            continue
+        move = chess.Move.from_uci(action)
+        mates = checks = 0
+        draw = False
+        safe_move = True
+        for position in positions:
+            if now() >= deadline:
+                return {}
+            if not position.is_legal(move):
+                safe_move = False
+                continue
+            position.push(move)
+            check = position.is_check()
+            checks += check
+            if not any(position.legal_moves):
+                mates += check
+                draw |= not check
+            elif safe_move and not draw:
+                # A different pawn line may open after our move.
+                safe_move = not any(
+                    reply.to_square == move.to_square or position.is_en_passant(reply)
+                    or position.piece_type_at(reply.to_square) in (chess.ROOK, chess.QUEEN)
+                    for reply in position.generate_legal_captures()
+                )
+            position.pop()
+        if draw and not mates:
+            risks.append(action)
+        if mates and safe_move and not draw:
+            ideas.append({"attempt": action, "mates": mates, "checks": checks})
+    if not risks or not ideas or now() >= deadline:
+        return {}
+    ideas.sort(key=lambda item: (-item["mates"], -item["checks"]))
+    return {
+        "assumption": "If the king stepped and the other unit is a pawn blocked by ours."
+                      " The risks can stalemate and never mate in these positions."
+                      " If the pawn moved or promoted, even a flagged move could win.",
+        "possible_pawn_squares": pawns, "positions_tested": len(positions),
+        "stalemate_risks": risks, "alternatives": ideas[:3],
+    }
+
+
 def _locations(state: dict, board: chess.Board, previous: KingPlan | None) -> set[int]:
     # The opponent's last move must have ended off our pieces and attacks.
     empty = chess.SquareSet(~board.occupied)
