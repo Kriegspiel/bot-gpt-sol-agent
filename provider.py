@@ -33,8 +33,18 @@ class ModelUnavailable(RuntimeError):
     pass
 
 
+class OutputLimitReached(ValueError):
+    """The provider explicitly marked a response incomplete at the output limit."""
+
+
 def response_text(response: dict) -> dict:
     if response.get("status") != "completed":
+        details = response.get("incomplete_details")
+        if (
+            response.get("status") == "incomplete" and isinstance(details, dict)
+            and details.get("reason") == "max_output_tokens"
+        ):
+            raise OutputLimitReached("response hit output limit")
         raise ValueError("response incomplete")
     parts = [
         part.get("text", "")

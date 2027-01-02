@@ -72,11 +72,16 @@ def reasoning_expectations(timings: dict[str, list[tuple[float, bool]]] | None =
 
 def reasoning_for(
     model_seconds: float, timings: dict[str, list[tuple[float, bool]]] | None = None,
+    *, after_medium_limit: bool = False,
 ) -> tuple[str, int] | None:
     if model_seconds <= MIN_PLAY_REQUEST_SECONDS:
         return None
     requirements = reasoning_expectations(timings)
     for effort, _, max_tokens in reversed(_EFFORTS):
         if model_seconds >= requirements[effort]:
+            # A longer wait cannot fix an exhausted output allowance. Only
+            # step down from medium when low also fits its own timing gate.
+            if after_medium_limit and effort == "medium" and model_seconds >= requirements["low"]:
+                continue
             return effort, max_tokens
     return None

@@ -324,6 +324,22 @@ time. Timeouts supply a lower bound, and three completed requests are
 required before a threshold can fall below its default. Inspect current
 requirements after the first observations with `python -m memory --db PATH status`.
 
+If a play response has status `incomplete` and reason `max_output_tokens`,
+the player discards the entire response and refreshes before choosing a
+local fallback. The log records `play fallback` with `cause=max_output_tokens`
+and the effort. This signal requires the explicit provider reason. A finished
+plan at the cap, a timeout or invalid JSON cannot trigger it. Accounting
+still uses reported usage when available and the reservation otherwise.
+An incomplete response supplies no completion or timeout sample.
+
+After a medium failure of this kind, the first plan on the next own turn
+in that game uses low (1,024 output tokens) if medium (2,048) would normally
+be selected and low also fits its measured time requirement. Low can still
+fail or give a weaker plan. The `play after_medium_limit` log gives the
+normal and selected efforts without response text. No call is added and the
+deadline stays fixed. A same-turn replan supersedes the failure. The normal
+policy resumes after the single request, a skipped turn or a worker restart.
+
 A separate worker reviews one of the agent's own completed games at a time,
 even while other games are active. It uses a separate model request slot and
 can compare full replay with the evidence available to the player at the time.
