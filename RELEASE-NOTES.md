@@ -1,5 +1,14 @@
 # Release notes
 
+## 1.30.0 — Recognize an en passant capture after a refused fallback
+
+- In Cincinnati and Wild 16, use a refused rook or queen recapture
+  and the preceding double pawn advance to locate the capturing pawn.
+- With the king and a friendly piece beside the slider, try a listed
+  pawn recapture locally. Preserve model plans and potential defenses
+  of unsupported major pieces. The first refusal still costs time and
+  is public in Cincinnati. A legal recapture can still allow mate.
+
 ## 1.29.0 — Adjust one plan after a medium response runs out of tokens
 
 - Discard incomplete output and log the explicit token-limit reason.

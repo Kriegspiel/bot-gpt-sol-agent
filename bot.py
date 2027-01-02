@@ -18,8 +18,9 @@ import requests
 
 from clock_policy import MIN_PLAY_REQUEST_SECONDS, reasoning_for
 from endgame import (
-    KingPlan, blocked_pawn_warning, blocker_pressure, connected_major_attacks, guarded_major_alternative,
-    guarded_major_slides, guarded_rook_probe, king_plan, last_checker_capture, mating_followups, rook_blocker_capture,
+    KingPlan, blocked_pawn_warning, blocker_pressure, connected_major_attacks, en_passant_recapture,
+    guarded_major_alternative, guarded_major_slides, guarded_rook_probe, king_plan, last_checker_capture,
+    mating_followups, rook_blocker_capture,
 )
 from memory import MemoryStore
 from play import (
@@ -234,6 +235,7 @@ class Player:
         self.memory.record_observation(self.game_id, state)
         ranked = []
         resume_fallback = False
+        refused_fallback = None
         while not stop.is_set() and turn_key(state) == expected:
             rejected.update(ongoing_rejections(state))
             candidates = self.candidates(state, rejected)
@@ -242,6 +244,7 @@ class Player:
 
             # A continuation is valid only among the newly permitted replies.
             ranked = [attempt for attempt in ranked if attempt in candidates]
+            pawn_reply = en_passant_recapture(state, refused_fallback, candidates) if refused_fallback else None
             mate_in = self.king_plan and self.king_plan.mate_in
             warning = {}
             if not rejected and not self.model_calls and not self.king_plan and not self.followups:
@@ -257,7 +260,7 @@ class Player:
             after_limit = self.after_medium_limit_move == state["move_number"] and not self.model_calls
             # Leave time for a submission and refresh before asking for a plan.
             # Recheck the original deadline after each refusal.
-            needs_plan = not resume_fallback and not ranked and not mate_in and self.model_calls < 2
+            needs_plan = not resume_fallback and not pawn_reply and not ranked and not mate_in and self.model_calls < 2
             probe = None
             if needs_plan and self.model_calls == 0 and (
                 model_seconds > MIN_PLAY_REQUEST_SECONDS + MODEL_SUBMISSION_RESERVE_SECONDS
@@ -381,7 +384,9 @@ class Player:
                             blocker_capture = rook_blocker_capture(state, ranked[0], candidates, rejected)
                     elif reasoning is not None and not rejected:
                         pawn_capture = pawn_capture_alternative(state, ranked)
-            action = probe or guarded or rook_probe or blocker_capture or pawn_capture or pawn_finish or choices[0]
+            action = (
+                pawn_reply or probe or guarded or rook_probe or blocker_capture or pawn_capture or pawn_finish or choices[0]
+            )
             if ranked and beliefs is not None and not guarded and not pawn_capture:
                 self.beliefs = beliefs
             remaining = min(budget.act_until - self.now(), clock_seconds(state, sampled_at, self.now()))
@@ -390,7 +395,9 @@ class Player:
             rejected.add(action)
             source = "model" if ranked and not (rook_probe or blocker_capture) else "fallback"
             decision = {"source": source, "rationale": rationale if ranked else ""}
-            if rook_probe:
+            if pawn_reply:
+                decision["reason"] = "en_passant_recapture"
+            elif rook_probe:
                 decision.update(reason="guarded_rook_probe", rationale="")
             elif blocker_capture:
                 decision.update(reason="rook_blocker_capture", rationale="")
@@ -445,10 +452,14 @@ class Player:
             # A refused guarded fallback can reveal a pin in Berkeley.
             # Use it for the next local choice without another request.
             resume_fallback = bool(guarded and state["rule_variant"] == "berkeley")
+            refused_fallback = None
             if not confirmed_refusal(before, state, action, answer):
                 if resume_fallback:
                     return
                 ranked = []
+            elif not ranked and len(rejected) == 1:
+                # Only a refused local fallback can trigger a local recapture.
+                refused_fallback = action
             self.memory.record_observation(self.game_id, state)
 
     def run(self, stop: threading.Event) -> None:
