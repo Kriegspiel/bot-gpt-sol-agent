@@ -1,5 +1,13 @@
 # Release notes
 
+## 1.29.0 — Adjust one plan after a medium response runs out of tokens
+
+- Discard incomplete output and log the explicit token-limit reason.
+  Keep completed plans eligible even at the full allowance.
+- On the next own turn only, use low for the first plan if the usual
+  choice is medium and low also fits the clock. A same-turn replan
+  supersedes the signal. Keep the existing deadlines and request limits.
+
 ## 1.28.0 — Protect the last major piece on Berkeley fallback
 
 - Show the planner which slides keep the last queen or rook beside its

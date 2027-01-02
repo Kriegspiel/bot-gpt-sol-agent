@@ -27,7 +27,7 @@ from play import (
     fallback_rank, lesson_checkpoint, lesson_query, model_context, ongoing_rejections, parse_plan,
     pawn_capture_alternative, play_instructions, project, turn_key,
 )
-from provider import ModelUnavailable, Provider
+from provider import ModelUnavailable, OutputLimitReached, Provider
 from provider_budget import MonthlyBudgetLedger
 from review import REVIEW_INSTRUCTIONS, REVIEW_OUTPUT_SCHEMA, ReviewWorker
 from rules import SUPPORTED_VARIANTS, rules_for
@@ -127,6 +127,7 @@ class Player:
         self.current_turn = None
         self.budget = None
         self.model_calls = 0
+        self.after_medium_limit_move: int | None = None
         self.lesson_refresh_move = -1
         self.lessons = memory.open_game(
             self.game_id, game_code=self.game_code, variant=self.variant, own_color=self.color,
@@ -219,6 +220,8 @@ class Player:
                 state, sampled_at, self.turn_started, opponent_role=self.opponent.get("role"),
             )
             self.model_calls = 0
+            if self.after_medium_limit_move != state["move_number"]:
+                self.after_medium_limit_move = None
             checkpoint = lesson_checkpoint(state, LESSON_REFRESH_INTERVAL)
             regular = checkpoint % LESSON_REFRESH_INTERVAL == 0
             # Allow for two 250 ms SQLite waits before an optional refresh.
@@ -251,6 +254,7 @@ class Player:
             rationale = ""
             beliefs = None
             reasoning = None
+            after_limit = self.after_medium_limit_move == state["move_number"] and not self.model_calls
             # Leave time for a submission and refresh before asking for a plan.
             # Recheck the original deadline after each refusal.
             needs_plan = not resume_fallback and not ranked and not mate_in and self.model_calls < 2
@@ -270,7 +274,8 @@ class Player:
                     LOG.warning("could not load provider timings game=%s", self.game_code)
                     timings = None
                 model_seconds = budget.model_until - self.now()
-                reasoning = reasoning_for(model_seconds, timings)
+                normal = reasoning_for(model_seconds, timings)
+                reasoning = reasoning_for(model_seconds, timings, after_medium_limit=True) if after_limit else normal
             if reasoning is not None:
                 effort, max_tokens = reasoning
                 context = model_context(
@@ -300,9 +305,20 @@ class Player:
                 )
                 if future is not None:
                     self.model_calls += 1
+                    # A same-turn replan also supersedes the previous failure.
+                    self.after_medium_limit_move = None
+                    if after_limit:
+                        LOG.info(
+                            "play after_medium_limit game=%s normal=%s effort=%s",
+                            self.game_code, normal[0], effort,
+                        )
                     try:
                         plan = future.result(timeout=max(0, budget.model_until - self.now()))
                         ranked, beliefs, rationale = parse_plan(plan, candidates)
+                    except OutputLimitReached:
+                        if effort == "medium":
+                            self.after_medium_limit_move = state["move_number"] + 2
+                        LOG.info("play fallback game=%s cause=max_output_tokens effort=%s", self.game_code, effort)
                     except (TimeoutError, OSError, RuntimeError, ValueError, requests.RequestException):
                         LOG.info("play fallback game=%s cause=model_unavailable_or_deadline", self.game_code)
                     # The game may have ended or another attempt may have restricted this turn.
