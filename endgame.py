@@ -140,6 +140,62 @@ def _last_own_move(state: dict) -> dict:
     ), {})
 
 
+def en_passant_recapture(state: dict, refused: str, attempts: list[str]) -> str | None:
+    """Find a pawn that can take the intruder after a refused fallback on the file."""
+    if (
+        state["rule_variant"] not in {"cincinnati", "wild16"} or bare_king_ending(state)
+        or len(refused) != 4 or not MOVE_ATTEMPT.fullmatch(refused)
+        or ongoing_rejections(state) != {refused}
+    ):
+        return None
+    last = _last_own_move(state)
+    file = refused[0]
+    home, start, passed, end = "1234" if state["your_color"] == "white" else "8765"
+    if (
+        refused != file + home + file + end
+        or last.get("kind") != "move" or last.get("move_uci") != file + start + file + end
+        or last_opponent_move(state) != f"Opponent move — Pawn captured at {file.upper()}{end}"
+    ):
+        return None
+    board = chess.Board(state["your_fen"])
+    king = board.king(board.turn)
+    slide = chess.Move.from_uci(refused)
+    origin = slide.from_square
+    if (
+        king is None or board.occupied_co[not board.turn] or file in "ah"
+        or abs(king - origin) != 1 or board.piece_type_at(origin) not in (chess.ROOK, chess.QUEEN)
+        or not board.is_pseudo_legal(slide)
+    ):
+        return None
+
+    # With a friendly piece on the far side, the slider cannot be pinned
+    # against the adjacent king. Our double push cleared both squares on
+    # the file. Only an en passant capture could have blocked the slide.
+    shield = 2 * origin - king
+    pawn = shield + (8 if board.turn else -8)
+    if not board.piece_at(shield) or board.piece_type_at(pawn) != chess.PAWN:
+        return None
+    # This pawn is a knight's move from our king, so it cannot be pinned.
+    capture = chess.square_name(pawn) + file + passed
+    if capture not in attempts or not MOVE_ATTEMPT.fullmatch(attempts[0]):
+        return None
+
+    # Leave other exposed majors to the ordinary planner. On the home
+    # rank also keep a fallback that could block an open line to one.
+    board.push(chess.Move.from_uci(capture))
+    block = chess.parse_square(attempts[0][2:4])
+    for major in chess.scan_forward(board.rooks | board.queens):
+        if board.is_attacked_by(not board.turn, major):
+            continue
+        if chess.square_rank(major) != chess.square_rank(origin):
+            return None
+        for attacker in chess.scan_forward(chess.ray(major, block) & ~board.occupied):
+            path = chess.between(major, attacker)
+            if path & chess.BB_SQUARES[block] and not path & board.occupied:
+                return None
+    return capture
+
+
 def _refused_pushes(state: dict, board: chess.Board, *, include_double: bool = False) -> dict[int, str]:
     """Recent refusals by pawns still in place, never proof of occupancy."""
     side = state["your_color"]

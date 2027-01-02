@@ -49,6 +49,24 @@ decides whether any capture works. A refused promotion also rules out the
 other promotion pieces on the same route. These deductions expire when
 the turn ends.
 
+In Cincinnati and Wild 16, the referee announces the square of a captured
+pawn. After a double advance, the opponent may have taken it en passant
+and landed on the square it crossed. Suppose a local fallback tries to
+recapture on the announced square with a rook or queen from the back rank.
+With the king on one side of the slider and a friendly piece on the other,
+the slider cannot be pinned. Both squares on its path were clear after
+the advance. Outside check, a confirmed refusal identifies the opponent's
+pawn on the crossed square.
+
+After that first refusal Sol can take the pawn locally with a listed pawn
+in front of the friendly piece. It keeps the ordinary policy if a rook
+or queen would be unsupported away from the home rank, or if the next
+fallback could block an open line to one on that rank. A hidden knight
+can still take the pawn and uncover a mating check. The runner leaves
+model plans and their backups intact, stops on uncertain submissions
+and records `en_passant_recapture` in the local journal. The local capture
+uses no replan and preserves any pending next-turn effort adjustment.
+
 On a fresh Berkeley turn after a quiet reply, `recent_pawn_refusals`
 lists the turns when a one-square push failed at least twice in the
 previous ten turns. Sol skips promotions, possible pins and lone king
